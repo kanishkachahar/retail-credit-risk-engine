@@ -1,4 +1,4 @@
 metric,psi_train_to_val,status_val,psi_train_to_test,status_test
-XGB Calibrated PD,0.0007,GREEN,0.0307,GREEN
-Expected Credit Loss (ECL),0.0096,GREEN,0.05,GREEN
-LR Scorecard Score (300-900),0.0055,GREEN,0.0712,GREEN
+XGB Calibrated PD,0.0007,GREEN,0.0309,GREEN
+Expected Credit Loss (ECL),0.0101,GREEN,0.0515,GREEN
+LR Scorecard Score (300-900),0.0056,GREEN,0.0712,GREEN

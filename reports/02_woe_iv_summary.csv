@@ -7,5 +7,3 @@ revenue,Numeric,10,0.0303,Weak,True,Monotonic Decreasing
 home_ownership_n,Categorical,4,0.0223,Weak,True,N/A (Categorical)
 purpose,Categorical,5,0.0147,Useless,False,N/A (Categorical)
 emp_length,Categorical,12,0.0072,Useless,False,N/A (Categorical)
-addr_state,Categorical,10,0.0031,Useless,False,N/A (Categorical)
-experience_c,Numeric,1,0.0,Useless,False,Single Bin

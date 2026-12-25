@@ -54,12 +54,24 @@ def main() -> None:
     print(f"Raw dataset loaded: {df_raw.shape[0]:,} rows x {df_raw.shape[1]} columns")
 
     # 1. Full column leakage audit
+    # Note: Audit checks for post-approval/proxy columns (recoveries, total_pymnt, grade, etc.),
+    # which are absent from this pre-curated Zenodo extract. Only id, zip_code, title, desc
+    # are dropped as ID/text fields, plus addr_state (fair-lending) and experience_c (near-constant) by choice.
     audit_df = audit_columns(df_raw)
     audit_df.to_csv(reports_dir / "01_column_audit.csv", index=False)
     print("\nColumn Audit Summary:")
     print(audit_df["category"].value_counts().to_string())
 
-    # 2. Clean raw data (remove leakage, IDs, unstructured text, lender proxies)
+    # Audit dti_n extreme values before cleaning (38 sentinel 999s + other > 100 values reported, not deleted)
+    dti_s = pd.to_numeric(df_raw["dti_n"], errors="coerce")
+    n_dti_999 = int((dti_s == 999).sum())
+    other_gt100 = dti_s[(dti_s > 100) & (dti_s != 999)]
+    print(
+        f"\ndti_n Outlier Audit: {n_dti_999} sentinel values == 999 (treated as missing -> Train median); "
+        f"{len(other_gt100)} other values > 100 (range {other_gt100.min():.2f}–{other_gt100.max():.2f}, retained)."
+    )
+
+    # 2. Clean raw data (drops id, zip_code, title, desc + addr_state and experience_c by choice)
     df_clean = clean_raw_dataset(df_raw, cfg, keep_proxies=False)
     print(f"\nClean dataset shape: {df_clean.shape[0]:,} rows x {df_clean.shape[1]} columns")
     print(f"Overall default rate: {df_clean[target].mean():.4%}")
@@ -74,9 +86,10 @@ def main() -> None:
     print("\nOut-of-Time Split Summary:")
     print(split_df.to_string(index=False))
 
-    # 4. Fit FeaturePreprocessor strictly on Train & add engineered features
+    # 4. Fit FeaturePreprocessor strictly on Train & add engineered features (handles dti_n == 999 -> Train median)
     prep = FeaturePreprocessor().fit(df_train, cfg)
     prep.save(models_dir / "feature_preprocessor.pkl")
+    print(f"Train dti_n median (excluding 999 sentinel): {prep.train_dti_median_:.2f}")
 
     tr_eng = prep.add_engineered_features(df_train)
     va_eng = prep.add_engineered_features(df_val)
@@ -93,6 +106,11 @@ def main() -> None:
         "n_clean_rows": int(len(df_clean)),
         "n_clean_cols": int(df_clean.shape[1]),
         "overall_default_rate": round(float(df_clean[target].mean()), 4),
+        "dropped_id_text_cols": [c for c in ["id", "zip_code", "title", "desc"] if c in df_raw.columns],
+        "excluded_by_choice_cols": [c for c in cfg["leakage"].get("excluded_columns", []) if c in df_raw.columns],
+        "dti_999_count_total": n_dti_999,
+        "dti_other_gt100_count_total": int(len(other_gt100)),
+        "dti_train_median_imputed": round(prep.train_dti_median_, 2),
         "numeric_features": prep.numeric_cols,
         "categorical_features": prep.categorical_cols,
         "train_revenue_median": round(prep.train_revenue_median_, 2),

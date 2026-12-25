@@ -144,15 +144,26 @@ def main() -> None:
     for idx, r in band_df.iterrows():
         axes[0, 1].text(idx, r["default_rate_pct"] + 0.6, f"{r['default_rate_pct']:.1f}%", ha="center", fontsize=8)
 
-    # (c) KS Curve
+    # (c) KS Curve plotted against TRUE cumulative population share (sorted descending by PD)
     fpr, tpr, _ = roc_curve(y_te, te_pd_cal)
+    p_bad = float(y_te.mean())
+    pop_share = (tpr * p_bad + fpr * (1.0 - p_bad)) * 100.0
     ks_idx = int(np.argmax(tpr - fpr))
-    axes[1, 0].plot(np.linspace(0, 100, len(tpr)), tpr * 100, color="#E74C3C", linewidth=2, label="Cumulative Defaults (TPR)")
-    axes[1, 0].plot(np.linspace(0, 100, len(fpr)), fpr * 100, color="#27AE60", linewidth=2, label="Cumulative Non-Defaults (FPR)")
-    axes[1, 0].set_xlabel("Population Percentile (%)")
+    axes[1, 0].plot(pop_share, tpr * 100, color="#E74C3C", linewidth=2, label="Cumulative Defaults (TPR)")
+    axes[1, 0].plot(pop_share, fpr * 100, color="#27AE60", linewidth=2, label="Cumulative Non-Defaults (FPR)")
+    axes[1, 0].vlines(
+        pop_share[ks_idx],
+        fpr[ks_idx] * 100,
+        tpr[ks_idx] * 100,
+        colors="#2C3E50",
+        linestyles="--",
+        linewidth=1.5,
+        label=f"Max KS = {ks_pt:.4f} at {pop_share[ks_idx]:.1f}% pop",
+    )
+    axes[1, 0].set_xlabel("Cumulative Population Share (%) — Highest to Lowest Risk")
     axes[1, 0].set_ylabel("Cumulative Share (%)")
     axes[1, 0].set_title(f"LR Scorecard KS Curve (OOT KS = {ks_pt:.4f})", fontweight="bold")
-    axes[1, 0].legend()
+    axes[1, 0].legend(fontsize=8)
 
     # (d) Feature Coefficients
     c_plot = coef_df.sort_values("coefficient", ascending=True)

@@ -1,0 +1,9 @@
+variant,split,n_features,scale_pos_weight,best_iter,raw_ks,raw_auc,raw_brier,raw_ece,cal_ks,cal_auc,cal_brier,cal_ece
+1. Current (with addr_state + spw=4.35),Validation,9,4.35,499,0.2436,0.6709,0.2241,0.2202,0.2436,0.6713,0.1738,0.0
+1. Current (with addr_state + spw=4.35),2017 Mature OOT,9,4.35,499,0.2612,0.6816,0.2154,0.22,0.261,0.6816,0.1649,0.005
+2. Without addr_state (spw=4.35),Validation,8,4.35,493,0.2377,0.6668,0.2251,0.2208,0.2377,0.6672,0.1745,0.0
+2. Without addr_state (spw=4.35),2017 Mature OOT,8,4.35,493,0.2553,0.6772,0.2165,0.2209,0.2545,0.677,0.1656,0.0053
+3. Without scale_pos_weight (spw=1.0),Validation,9,1.0,499,0.2434,0.6709,0.1786,0.0636,0.2434,0.6713,0.1739,0.0
+3. Without scale_pos_weight (spw=1.0),2017 Mature OOT,9,1.0,499,0.2609,0.6816,0.1686,0.0557,0.2601,0.6815,0.1649,0.0052
+"4. Without both (no addr_state, spw=1.0)",Validation,8,1.0,497,0.2367,0.6667,0.1791,0.0637,0.2367,0.6671,0.1745,0.0
+"4. Without both (no addr_state, spw=1.0)",2017 Mature OOT,8,1.0,497,0.2551,0.677,0.1692,0.0557,0.2531,0.6768,0.1656,0.0055

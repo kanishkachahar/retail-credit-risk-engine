@@ -1,8 +1,8 @@
 period_group,red_alerts,amber_alerts,total_alerts
-Train (2007-2011),52,98,150
+Train (2007-2011),49,98,147
 Train (2012-2016),0,63,63
-Train (Total),52,161,213
+Train (Total),49,161,210
 Validation (2016-2017),0,0,0
 OOT Test (2017 Mature),0,0,0
-OOT Test (2018 Immature),3,21,24
-OOT Test (Total),3,21,24
+OOT Test (2018 Immature),3,22,25
+OOT Test (Total),3,22,25

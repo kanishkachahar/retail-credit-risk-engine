@@ -140,7 +140,7 @@ def test_expected_loss_and_psi_csi():
     )
     assert stats["approve_pct"] + stats["review_pct"] + stats["decline_pct"] == pytest.approx(100.0, abs=0.1)
 
-    # FIX 2 check 1: Expected cost & expected savings must NOT depend on actual outcomes y_true!
+    # Ex-ante expected cost & expected savings must NOT depend on actual outcomes y_true!
     y_flipped = 1 - y
     stats_flipped = engine.evaluate_policy(
         "Balanced", "Test Balanced", decs, y_flipped, pds, eads, ecls, engine.compute_actual_loss(y_flipped, eads)
@@ -149,7 +149,7 @@ def test_expected_loss_and_psi_csi():
     assert stats["expected_savings"] == stats_flipped["expected_savings"]
     assert stats["actual_total_cost"] != stats_flipped["actual_total_cost"]
 
-    # FIX 2 check 2: Break-even margin produces ~0 expected savings
+    # Break-even margin produces ~0 expected savings
     be_exp_pct = stats["expected_breakeven_margin_pct"]
     stats_at_be = engine.evaluate_policy(
         "Balanced",
@@ -164,7 +164,7 @@ def test_expected_loss_and_psi_csi():
     )
     assert abs(stats_at_be["expected_savings"]) < 5.0
 
-    # FIX 2 check 3: Higher assumed lifetime margin strictly reduces savings when loans are declined
+    # Higher assumed lifetime margin strictly reduces savings when loans are declined
     stats_low_m = engine.evaluate_policy(
         "Balanced", "Test", decs, y, pds, eads, ecls, engine.compute_actual_loss(y, eads), lifetime_margin=0.10
     )
@@ -187,27 +187,73 @@ def test_expected_loss_and_psi_csi():
     assert psi_status(psi_diff) == "RED"
 
 
-def test_2d_pd_and_ecl_policy_blocks_small_high_pd_loans():
-    """A small loan with very high PD must NEVER be approved even when ECL is tiny."""
-    tier_cfg = {
-        "review_threshold": 3764.14,
-        "decline_threshold": 4456.69,
-        "pd_review_threshold": 0.3720,
-        "pd_decline_threshold": 0.4073,
-    }
-    # Case 1: $1,000 loan at 85% PD -> ECL=$510 (well below $3,764), must DECLINE via PD rule
-    # Case 2: $3,000 loan at 39% PD -> ECL=$702, must REVIEW via PD rule
-    # Case 3: $35,000 loan at 25% PD -> ECL=$5,250, must DECLINE via ECL rule
-    # Case 4: $10,000 loan at 12% PD -> ECL=$720, must APPROVE
-    pds = np.array([0.85, 0.39, 0.25, 0.12])
-    eads = np.array([1000.0, 3000.0, 35000.0, 10000.0])
-    ecls = pds * eads * 0.60
+def test_2d_pd_and_ecl_policy_blocks_high_pd_across_all_tiers_and_loan_sizes():
+    """
+    Policy-rule invariant across all three tiers (Growth, Balanced, Conservative) using
+    the production cutoffs from reports/05_policy_thresholds.json:
+      - Any PD >= pd_review_threshold must NEVER return APPROVE for any loan size $500–$40,000.
+      - Any PD >= pd_decline_threshold must ALWAYS return DECLINE for any loan size $500–$40,000.
+      - Low PD + large loan exceeding ECL decline cutoff must DECLINE via the ECL rule.
+    """
+    import json
+    from pathlib import Path
 
-    decs = ExpectedLossEngine.apply_tier_policy(pds, ecls, tier_cfg)
-    assert decs[0] == "DECLINE"
-    assert decs[1] == "REVIEW"
-    assert decs[2] == "DECLINE"
-    assert decs[3] == "APPROVE"
+    thresholds_path = Path(__file__).resolve().parent.parent / "reports" / "05_policy_thresholds.json"
+    with open(thresholds_path, encoding="utf-8") as f:
+        policy_json = json.load(f)
+
+    lgd = float(policy_json["lgd"])
+    tiers = policy_json["constrained_ecl_thresholds"]
+    loan_sizes = [500.0, 1000.0, 2500.0, 5000.0, 10000.0, 20000.0, 30000.0, 40000.0]
+
+    for tier_name in ("Growth", "Balanced", "Conservative"):
+        tier_cfg = tiers[tier_name]
+        pd_rev = float(tier_cfg["pd_review_threshold"])
+        pd_dec = float(tier_cfg["pd_decline_threshold"])
+        test_pds = [
+            pd_rev,
+            (pd_rev + pd_dec) / 2.0,
+            pd_dec,
+            0.55,
+            0.85,
+            1.00,
+        ]
+        for loan in loan_sizes:
+            for pd_val in test_pds:
+                ecl_val = pd_val * loan * lgd
+                ecl_dec = float(tier_cfg["decline_threshold"])
+                dec, trig = ExpectedLossEngine.diagnose_policy_trigger(pd_val, ecl_val, tier_cfg)
+                assert dec != "APPROVE", (
+                    f"{tier_name}: loan=${loan:.0f}, PD={pd_val:.4f} (>= {pd_rev:.4f}) returned APPROVE!"
+                )
+                if pd_val >= pd_dec:
+                    assert dec == "DECLINE", (
+                        f"{tier_name}: loan=${loan:.0f}, PD={pd_val:.4f} (>= {pd_dec:.4f}) expected DECLINE, got {dec}"
+                    )
+                    assert trig in ("PD", "BOTH"), (
+                        f"{tier_name}: loan=${loan:.0f}, PD={pd_val:.4f} expected trigger PD/BOTH, got {trig}"
+                    )
+                elif ecl_val >= ecl_dec:
+                    assert dec == "DECLINE", (
+                        f"{tier_name}: loan=${loan:.0f}, PD={pd_val:.4f}, ECL=${ecl_val:.0f} expected DECLINE, got {dec}"
+                    )
+                    assert trig == "ECL", (
+                        f"{tier_name}: PD in review band + ECL >= decline cutoff expected trigger ECL, got {trig}"
+                    )
+                else:
+                    assert dec == "REVIEW"
+                    assert trig in ("PD", "BOTH"), (
+                        f"{tier_name}: loan=${loan:.0f}, PD={pd_val:.4f} expected trigger PD/BOTH, got {trig}"
+                    )
+
+        # Also verify an ECL-only decline (PD below PD review cutoff, large loan triggers ECL decline)
+        safe_pd = max(0.05, pd_rev - 0.10)
+        large_loan = (float(tier_cfg["decline_threshold"]) / (safe_pd * lgd)) + 1000.0
+        dec_ecl, trig_ecl = ExpectedLossEngine.diagnose_policy_trigger(
+            safe_pd, safe_pd * large_loan * lgd, tier_cfg
+        )
+        assert dec_ecl == "DECLINE"
+        assert trig_ecl == "ECL"
 
 
 def test_lgd_sensitivity_profit_optimal_pd_cutoff():
@@ -220,35 +266,66 @@ def test_lgd_sensitivity_profit_optimal_pd_cutoff():
     assert cutoffs[90.0] == pytest.approx(18.18, abs=0.02)
 
 
-def test_decision_reason_codes_rules_and_fair_lending_guardrail():
+def test_dti_999_sentinel_imputed_with_train_median():
+    """Sentinel dti_n == 999 values must be treated as missing and imputed with the Train median (excluding 999)."""
+    cfg = load_config()
+    df = _make_synthetic_credit_df(300)
+    df.loc[0, "dti_n"] = 999.0
+    df.loc[250, "dti_n"] = 999.0
+    clean = clean_raw_dataset(df, cfg)
+    assert "addr_state" not in clean.columns
+    assert "experience_c" not in clean.columns
+    tr, _, te = chronological_oot_split(clean, cfg)
+    prep = FeaturePreprocessor().fit(tr, cfg)
+    tr_eng = prep.add_engineered_features(tr)
+    te_eng = prep.add_engineered_features(te)
+    assert (tr_eng["dti_n"] == 999.0).sum() == 0
+    assert (te_eng["dti_n"] == 999.0).sum() == 0
+    assert te_eng.loc[te_eng.index[-1], "dti_n"] < 100.0
+
+
+def test_decision_reason_codes_min_shap_and_all_model_features_allowed():
     """
-    FIX 4 unit tests:
+    Decision-aligned reason code unit tests:
       1. APPROVE returns zero adverse reasons.
-      2. No risk-reducing factor (SHAP <= 0) is ever returned, even if fewer than 3 reasons qualify.
-      3. ECL-only trigger includes the loan size / exposure limit reason.
-      4. addr_state is NEVER returned to customers, even when it has the highest positive SHAP,
-         while internal audit records that it ranked in top-3.
+      2. Weak noise reasons (< min_shap_log_odds=0.05) are NOT padded, while DECLINE/REVIEW
+         always gets >= 1 reason (fallback to top positive SHAP if all PD drivers are < 0.05).
+      3. ECL-only trigger includes ecl_exposure_limit and avoids duplicating raw loan_amnt.
+      4. Every single remaining model feature can appear honestly as a reason (no hidden features).
     """
-    cfg = load_config()["reason_codes"]
-    feats = ["fico_n", "dti_n", "loan_to_revenue", "loan_amnt", "addr_state_enc"]
+    cfg = load_config()
+    rc_cfg = cfg["reason_codes"]
+    model_feats = cfg["features"]["numeric"] + [f"{c}_enc" for c in cfg["features"]["categorical"]]
+    clean_model_feats = [f.replace("_enc", "") for f in model_feats]
 
     # Case 1: APPROVE -> empty reasons
-    res_apr = build_decision_reasons(np.array([0.4, 0.2, 0.1, 0.1, 0.3]), feats, "APPROVE", "NONE", cfg)
+    res_apr = build_decision_reasons(np.full(len(model_feats), 0.30), model_feats, "APPROVE", "NONE", rc_cfg)
     assert res_apr["reasons"] == []
 
-    # Case 2: PD decline where only 1 customer-safe feature has SHAP > 0, and addr_state has highest SHAP
-    res_pd = build_decision_reasons(np.array([0.35, -0.20, -0.10, -0.05, 0.60]), feats, "DECLINE", "PD", cfg)
-    assert len(res_pd["reasons"]) == 1  # Fewer than 3 allowed; never pad with negative SHAP!
-    assert res_pd["reasons"][0]["feature"] == "fico_n"
-    assert res_pd["reasons"][0]["shap_log_odds"] > 0
-    assert all(r["feature"] != "addr_state" for r in res_pd["reasons"])
-    assert res_pd["addr_state_in_raw_top_n"] is True
-    assert res_pd["addr_state_raw_rank"] == 1
+    # Case 2: Weak noise filtering (< 0.05 dropped when stronger factor exists)
+    vals = np.array([-0.20, 0.35, 0.004, -0.10, 0.02, -0.05, 0.01, -0.03])
+    res_pd = build_decision_reasons(vals, model_feats, "DECLINE", "PD", rc_cfg)
+    assert len(res_pd["reasons"]) == 1
+    assert res_pd["reasons"][0]["feature"] == "dti_n"
+    assert res_pd["reasons"][0]["shap_log_odds"] >= 0.05
 
-    # Case 3: ECL-only decline -> must include ecl_exposure_limit and skip raw loan_amnt duplicate
-    res_ecl = build_decision_reasons(np.array([-0.30, 0.15, 0.12, 0.40, 0.05]), feats, "DECLINE", "ECL", cfg)
-    reason_feats = [r["feature"] for r in res_ecl["reasons"]]
-    assert reason_feats[0] == "ecl_exposure_limit"
-    assert "loan_amnt" not in reason_feats
-    assert "addr_state" not in reason_feats
-    assert all((r["shap_log_odds"] is None or r["shap_log_odds"] > 0) for r in res_ecl["reasons"])
+    # Case 3: PD-only decline where ALL positive SHAPs are < 0.05 -> fallback guarantees >= 1 reason
+    weak_vals = np.array([0.03, 0.01, -0.05, 0.02, -0.01, 0.005, -0.02, 0.004])
+    res_fb = build_decision_reasons(weak_vals, model_feats, "DECLINE", "PD", rc_cfg)
+    assert len(res_fb["reasons"]) == 1
+    assert res_fb["reasons"][0]["feature"] == "revenue"
+    assert res_fb["reasons"][0]["shap_log_odds"] > 0
+
+    # Case 4: ECL-only decline -> includes ecl_exposure_limit and drops weak purpose (+0.004)
+    ecl_vals = np.array([-0.10, -0.05, 0.40, -0.20, 0.092, -0.02, -0.01, 0.004])
+    res_ecl = build_decision_reasons(ecl_vals, model_feats, "DECLINE", "ECL", rc_cfg)
+    r_feats = [r["feature"] for r in res_ecl["reasons"]]
+    assert r_feats == ["ecl_exposure_limit", "loan_to_revenue"]
+
+    # Case 5: Every single model feature can appear as a top reason (no hidden feature rule)
+    for idx, expected_feat in enumerate(clean_model_feats):
+        vec = np.full(len(model_feats), -0.10)
+        vec[idx] = 0.50
+        res_f = build_decision_reasons(vec, model_feats, "DECLINE", "PD", rc_cfg)
+        assert len(res_f["reasons"]) == 1
+        assert res_f["reasons"][0]["feature"] == expected_feat

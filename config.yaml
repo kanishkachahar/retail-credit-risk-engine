@@ -63,7 +63,12 @@ leakage:
     - zip_code
     - emp_title
 
-  # Bank-assigned risk proxies -> EXCLUDE from main clean model (V1), test in V2 sensitivity only
+  # Deliberately excluded columns (policy / data-hygiene choices, not target leakage)
+  excluded_columns:
+    - addr_state                    # Removed on fair-lending grounds (was top-3 SHAP in 13.8% of adverse cases)
+    - experience_c                  # Near-constant (1 for 1,347,656 rows vs 0 for 25 rows; IV = 0.0000)
+
+  # Bank-assigned risk proxies checked by audit (absent from this pre-curated extract)
   proxy_columns:
     - grade
     - sub_grade
@@ -76,13 +81,12 @@ features:
     - loan_amnt
     - fico_n
     - loan_to_revenue
-    - experience_c
   categorical:
     - home_ownership_n
     - emp_length
     - purpose
-    - addr_state
   loan_to_revenue_clip: 10.0
+  dti_sentinel_value: 999.0         # 38 placeholder rows treated as missing and imputed with Train median
 
 woe:
   min_bin_size: 0.03                # Minimum 3% share for categorical bins (rare -> OTHER)
@@ -117,6 +121,7 @@ xgboost:
   colsample_bytree: 0.80
   min_child_weight: 20
   reg_lambda: 2.0
+  scale_pos_weight: 1.0             # Ablation confirmed spw=4.35 adds no ranking lift while inflating raw PDs
   early_stopping_rounds: 30
   random_state: 42
   calibration_method: "isotonic"    # Isotonic vs Sigmoid compared on Validation
@@ -164,8 +169,7 @@ monitoring:
 
 reason_codes:
   top_n: 3
-  excluded_customer_features:
-    - addr_state                    # Fair-lending guardrail: never show state as a customer-facing reason
+  min_shap_log_odds: 0.05           # Minimum TreeSHAP log-odds effect to report (avoids noise like +0.004)
   exposure_reason_code: "ecl_exposure_limit"
   exposure_reason_label: "Loan size / expected credit loss exceeds exposure limit"
   feature_labels:
@@ -176,7 +180,5 @@ reason_codes:
     loan_amnt: "Requested loan principal carries higher loss exposure"
     revenue: "Stated annual income is low relative to loan obligations"
     home_ownership_n: "Housing tenure profile is associated with higher historical default risk"
-    experience_c: "Credit / employment history length indicates elevated risk"
     emp_length: "Employment tenure is associated with higher default risk"
     purpose: "Stated loan purpose carries elevated historical default risk"
-    addr_state: "Geographic risk cohort exhibits elevated historical default rate"

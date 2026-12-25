@@ -5,9 +5,9 @@ Produces:
   - Decision-aligned adverse-action reason codes for every DECLINE and REVIEW OOT
     applicant via the single shared `XGBoostReasonCodeExplainer` (raw XGBoost log-odds
     TreeSHAP before Isotonic calibration + explicit exposure reason when ECL triggers)
-  - Strict risk-increasing filtering (SHAP > 0 only; empty [] for APPROVE)
-  - Fair-lending guardrail: `addr_state` excluded from customer-facing reasons and
-    logged in an internal governance table (`07_internal_fair_lending_state_audit.csv`)
+  - Minimum SHAP effect threshold (`min_shap_log_odds = 0.05`) without padding weak noise,
+    while guaranteeing at least 1 reason per DECLINE/REVIEW and empty [] for APPROVE
+  - Every model feature can appear honestly as a reason (`addr_state` removed from model)
   - Global & dependence TreeSHAP plots + LR IV vs XGBoost SHAP rank comparison
   - Representative sample walkthrough including PD-only decline, ECL-only decline,
     BOTH decline, Review, and Approve
@@ -15,7 +15,6 @@ Produces:
 Outputs:
   - reports/07_reason_code_frequency.csv
   - reports/07_trigger_breakdown.csv
-  - reports/07_internal_fair_lending_state_audit.csv
   - reports/07_shap_global_importance.csv
   - reports/07_sample_explanations.csv
   - reports/07_lr_vs_xgb_feature_rank.csv
@@ -109,19 +108,15 @@ def main() -> None:
     # 1. Decision-Aligned Reason Codes via ONE shared TreeSHAP explainer
     # Note: SHAP operates on raw XGBoost log-odds (before Isotonic calibration).
     xgb_explainer = XGBoostReasonCodeExplainer(xgb_model, list(X_te_xgb.columns), cfg["reason_codes"])
-    reasons_df, state_audit_df = xgb_explainer.explain_batch(
+    reasons_df = xgb_explainer.explain_batch(
         X_te_xgb, policy_decs, policy_triggers, only_adverse=True
     )
     print(f"\nGenerated decision-aligned TreeSHAP + ECL reason codes for {len(reasons_df):,} DECLINE/REVIEW OOT loans.")
-    state_audit_df.to_csv(reports_dir / "07_internal_fair_lending_state_audit.csv", index=False)
-    print("\nInternal Fair-Lending Audit (addr_state excluded from customer-facing reasons):")
-    print(state_audit_df.to_string(index=False))
 
-    # Verify zero negative/zero SHAP values ever emitted and zero addr_state ever emitted
+    # Verify every DECLINE/REVIEW gets >= 1 reason and zero non-positive SHAP values are emitted
+    assert (reasons_df["n_reasons"] >= 1).all(), "Found adverse decision with 0 reasons!"
     for k in range(1, int(cfg["reason_codes"].get("top_n", 3)) + 1):
-        col_r = f"reason_{k}"
         col_s = f"reason_{k}_shap"
-        assert "addr_state" not in set(reasons_df[col_r].values), "addr_state leaked into customer reasons!"
         non_null_s = reasons_df[col_s].dropna()
         assert (non_null_s > 0).all(), f"Non-positive SHAP value found in {col_s}!"
 
@@ -132,7 +127,7 @@ def main() -> None:
     freq_df["share_pct"] = (freq_df["count"] / freq_df["count"].sum() * 100.0).round(2)
     freq_df["label"] = freq_df["feature"].map(cfg["reason_codes"]["feature_labels"]).fillna(freq_df["feature"])
     freq_df.to_csv(reports_dir / "07_reason_code_frequency.csv", index=False)
-    print("\nCustomer-Facing Adverse-Action Reason Code Frequency (SHAP > 0 + Exposure Limit):")
+    print("\nAdverse-Action Reason Code Frequency (SHAP >= 0.05 + Exposure Limit):")
     print(freq_df.to_string(index=False))
 
     # 2. Global XGBoost TreeSHAP (stratified 5,000-row sample from OOT Test)

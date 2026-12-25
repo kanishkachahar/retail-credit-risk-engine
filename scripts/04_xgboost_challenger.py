@@ -80,11 +80,9 @@ def main() -> None:
     y_va = df_val[target].values
     y_te = df_test[target].values
 
-    n_neg = int((y_tr == 0).sum())
-    n_pos = int((y_tr == 1).sum())
-    scale_pos_weight = round(n_neg / max(n_pos, 1), 2)
+    scale_pos_weight = float(xgb_cfg.get("scale_pos_weight", 1.0))
     print(f"Training features ({X_tr.shape[1]}): {list(X_tr.columns)}")
-    print(f"Class ratio (Good:Bad) = {scale_pos_weight}:1 -> scale_pos_weight={scale_pos_weight}")
+    print(f"scale_pos_weight = {scale_pos_weight} (ablation confirmed no ranking gain from class reweighting)")
 
     # 1. Train XGBoost Challenger with early stopping on Validation AUC
     xgb_model = xgb.XGBClassifier(

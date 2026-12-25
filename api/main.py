@@ -2,13 +2,16 @@
 Real-Time Credit Underwriting REST API (FastAPI).
 
 Endpoints:
-  GET  /health  — Liveness check & loaded policy tier metadata
+  GET  /health  — Liveness check & Validation-selected policy tier metadata
   POST /score   — Instant applicant scoring returning:
                     * CIBIL-style credit score (300-900)
                     * Calibrated LR & XGBoost Probability of Default (PD)
                     * Expected Credit Loss (ECL = PD x EAD x LGD)
-                    * Policy Decision (APPROVE / REVIEW / DECLINE) under selected tier
-                    * Top-3 Linear WOE Adverse-Action Reason Codes
+                    * Policy Decision (APPROVE / REVIEW / DECLINE) & Trigger (NONE / PD / ECL / BOTH)
+                    * Decision-aligned TreeSHAP + Exposure-Limit Reason Codes
+
+Input validation rejects unknown categorical values (home_ownership_n, emp_length, purpose)
+with HTTP 422 Unprocessable Entity. `addr_state` and `experience_c` are excluded from the model.
 
 Run locally:
   .venv/bin/uvicorn api.main:app --reload --port 8000
@@ -23,7 +26,7 @@ from typing import Dict, List, Literal, Optional
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -45,47 +48,6 @@ app = FastAPI(
     description="Real-time credit scoring microservice powered by WOE/IV Logistic Scorecard + Calibrated XGBoost ECL Engine.",
     version=str(CFG["project"]["version"]),
 )
-
-
-class LoanApplication(BaseModel):
-    fico_n: float = Field(..., ge=300, le=850, description="Applicant FICO bureau score")
-    dti_n: float = Field(..., ge=0.0, le=100.0, description="Debt-to-income ratio (%)")
-    loan_amnt: float = Field(..., gt=0.0, le=100_000.0, description="Requested loan amount ($)")
-    revenue: float = Field(..., gt=0.0, description="Stated annual income / revenue ($)")
-    home_ownership_n: str = Field(default="MORTGAGE", description="Housing status (MORTGAGE, RENT, OWN)")
-    emp_length: str = Field(default="10+ years", description="Employment length")
-    purpose: str = Field(default="debt_consolidation", description="Loan purpose")
-    addr_state: Optional[str] = Field(default=None, description="Two-letter US state code")
-    experience_c: Optional[float] = Field(default=None, description="Credit/employment experience indicator")
-    policy_tier: Literal["Growth", "Balanced", "Conservative"] = Field(
-        default="Balanced", description="Underwriting ECL policy tier"
-    )
-
-
-class ReasonCodeItem(BaseModel):
-    feature: str
-    shap_log_odds: Optional[float] = Field(
-        default=None,
-        description="Raw XGBoost log-odds TreeSHAP contribution (before Isotonic calibration); null for ECL exposure rule",
-    )
-    label: str
-
-
-class ScoreResponse(BaseModel):
-    credit_score: int
-    calibrated_xgb_pd: float
-    calibrated_lr_pd: float
-    expected_credit_loss_usd: float
-    lgd: float
-    policy_tier: str
-    review_threshold_usd: float
-    decline_threshold_usd: float
-    pd_review_threshold: float
-    pd_decline_threshold: float
-    decision: Literal["APPROVE", "REVIEW", "DECLINE"]
-    decision_trigger: Literal["NONE", "PD", "ECL", "BOTH"]
-    top_reason_codes: List[ReasonCodeItem]
-    explanation_note: str
 
 
 @lru_cache(maxsize=1)
@@ -113,6 +75,70 @@ def load_scoring_bundle() -> Dict[str, object]:
         "xgb_explainer": xgb_explainer,
         "thresholds": thresholds,
     }
+
+
+def _validate_category(field_name: str, value: str) -> str:
+    prep: FeaturePreprocessor = load_scoring_bundle()["prep"]
+    allowed = prep.cat_vocab_.get(field_name, [])
+    if allowed and value not in allowed:
+        raise ValueError(f"Unknown {field_name}='{value}'. Allowed values: {allowed}")
+    return value
+
+
+class LoanApplication(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fico_n: float = Field(..., ge=300, le=850, description="Applicant FICO bureau score")
+    dti_n: float = Field(..., ge=0.0, le=100.0, description="Debt-to-income ratio (%)")
+    loan_amnt: float = Field(..., gt=0.0, le=40_000.0, description="Requested loan amount ($; max $40,000 matching dataset support)")
+    revenue: float = Field(..., gt=0.0, description="Stated annual income / revenue ($)")
+    home_ownership_n: str = Field(default="MORTGAGE", description="Housing status")
+    emp_length: str = Field(default="10+ years", description="Employment length")
+    purpose: str = Field(default="debt_consolidation", description="Loan purpose")
+    policy_tier: Literal["Growth", "Balanced", "Conservative"] = Field(
+        default="Balanced", description="Underwriting ECL + PD policy tier"
+    )
+
+    @field_validator("home_ownership_n")
+    @classmethod
+    def check_home_ownership(cls, v: str) -> str:
+        return _validate_category("home_ownership_n", v)
+
+    @field_validator("emp_length")
+    @classmethod
+    def check_emp_length(cls, v: str) -> str:
+        return _validate_category("emp_length", v)
+
+    @field_validator("purpose")
+    @classmethod
+    def check_purpose(cls, v: str) -> str:
+        return _validate_category("purpose", v)
+
+
+class ReasonCodeItem(BaseModel):
+    feature: str
+    shap_log_odds: Optional[float] = Field(
+        default=None,
+        description="Raw XGBoost log-odds TreeSHAP contribution (before Isotonic calibration); null for ECL exposure rule",
+    )
+    label: str
+
+
+class ScoreResponse(BaseModel):
+    credit_score: int
+    calibrated_xgb_pd: float
+    calibrated_lr_pd: float
+    expected_credit_loss_usd: float
+    lgd: float
+    policy_tier: str
+    review_threshold_usd: float
+    decline_threshold_usd: float
+    pd_review_threshold: float
+    pd_decline_threshold: float
+    decision: Literal["APPROVE", "REVIEW", "DECLINE"]
+    decision_trigger: Literal["NONE", "PD", "ECL", "BOTH"]
+    top_reason_codes: List[ReasonCodeItem]
+    explanation_note: str
 
 
 @app.get("/health")
@@ -149,15 +175,9 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
         "dti_n": float(payload.dti_n),
         "loan_amnt": float(payload.loan_amnt),
         "revenue": float(payload.revenue),
-        "experience_c": (
-            float(payload.experience_c)
-            if payload.experience_c is not None
-            else prep.train_numeric_medians_.get("experience_c", 1.0)
-        ),
         "home_ownership_n": payload.home_ownership_n,
         "emp_length": payload.emp_length,
         "purpose": payload.purpose,
-        "addr_state": payload.addr_state or prep.cat_modes_.get("addr_state", "CA"),
     }
     raw_df = pd.DataFrame([row])
     eng_df = prep.add_engineered_features(raw_df)
@@ -191,9 +211,10 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
         for r in exp["reasons"]
     ]
 
+    min_shap = float(CFG["reason_codes"].get("min_shap_log_odds", 0.05))
     return ScoreResponse(
         credit_score=credit_score,
-        calibrated_xgb_pd=round(cal_xgb_pd, 4),
+        calibrated_xgb_pd=cal_xgb_pd,
         calibrated_lr_pd=round(cal_lr_pd, 4),
         expected_credit_loss_usd=ecl_usd,
         lgd=lgd,
@@ -206,7 +227,8 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
         decision_trigger=trigger,
         top_reason_codes=reasons,
         explanation_note=(
-            "PD-related reason codes use XGBoost TreeSHAP in raw log-odds space (before Isotonic calibration); "
-            "ECL triggers append the exposure-limit reason. APPROVE returns no adverse reasons; addr_state is excluded."
+            f"PD-related reason codes use XGBoost TreeSHAP in raw log-odds space (before Isotonic calibration) "
+            f"with minimum effect >= {min_shap:.2f} log-odds; ECL triggers append the exposure-limit reason. "
+            f"APPROVE returns no adverse reasons."
         ),
     )

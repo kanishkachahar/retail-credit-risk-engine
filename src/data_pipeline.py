@@ -25,11 +25,11 @@ COLUMN_CATALOG: Dict[str, Tuple[str, str]] = {
     "dti_n": ("KEEP", "Normalized debt-to-income ratio at application"),
     "fico_n": ("KEEP", "Normalized FICO credit bureau score at application"),
     "loan_amnt": ("KEEP", "Requested loan principal at application (also EAD)"),
-    "experience_c": ("KEEP", "Categorized credit/employment experience at application"),
+    "experience_c": ("EXCLUDED_BY_CHOICE", "Near-constant (1 for 1,347,656 rows vs 0 for 25 rows); dropped by choice"),
     "home_ownership_n": ("KEEP", "Normalized housing tenure at application"),
     "emp_length": ("KEEP", "Self-reported employment tenure at application"),
     "purpose": ("KEEP", "Applicant-stated loan purpose"),
-    "addr_state": ("KEEP", "Applicant state of residence"),
+    "addr_state": ("EXCLUDED_BY_CHOICE", "Geographic proxy removed on fair-lending grounds (top-3 SHAP in 13.8% of adverse cases)"),
     "term": ("KEEP", "Loan term agreed at application"),
     "annual_inc": ("KEEP", "Annual income stated at application"),
     "verification_status": ("KEEP", "Income verification status at origination"),
@@ -107,6 +107,7 @@ def clean_raw_dataset(df: pd.DataFrame, config: dict, keep_proxies: bool = False
 
     drop_cols = set(leakage_cfg.get("post_approval_columns", []))
     drop_cols.update(leakage_cfg.get("id_and_text_columns", []))
+    drop_cols.update(leakage_cfg.get("excluded_columns", []))
     if not keep_proxies:
         drop_cols.update(leakage_cfg.get("proxy_columns", []))
 
@@ -196,7 +197,9 @@ class FeaturePreprocessor:
     numeric_cols: List[str] = field(default_factory=list)
     categorical_cols: List[str] = field(default_factory=list)
     loan_to_revenue_clip: float = 10.0
+    dti_sentinel_value: float = 999.0
     train_revenue_median_: float = 65_000.0
+    train_dti_median_: float = 17.6
     train_numeric_medians_: Dict[str, float] = field(default_factory=dict)
     cat_vocab_: Dict[str, List[str]] = field(default_factory=dict)
     cat_modes_: Dict[str, str] = field(default_factory=dict)
@@ -206,8 +209,12 @@ class FeaturePreprocessor:
     def fit(self, df_train: pd.DataFrame, config: dict) -> "FeaturePreprocessor":
         feat_cfg = config["features"]
         self.loan_to_revenue_clip = float(feat_cfg.get("loan_to_revenue_clip", 10.0))
+        self.dti_sentinel_value = float(feat_cfg.get("dti_sentinel_value", 999.0))
 
         self.train_revenue_median_ = float(df_train["revenue"].median())
+        if "dti_n" in df_train.columns:
+            dti_clean = pd.to_numeric(df_train["dti_n"], errors="coerce").replace(self.dti_sentinel_value, np.nan)
+            self.train_dti_median_ = float(dti_clean.median())
         df_eng = self._engineer(df_train)
 
         self.numeric_cols = [c for c in feat_cfg["numeric"] if c in df_eng.columns]
@@ -233,6 +240,9 @@ class FeaturePreprocessor:
 
     def _engineer(self, df: pd.DataFrame) -> pd.DataFrame:
         out = df.copy()
+        if "dti_n" in out.columns:
+            dti_num = pd.to_numeric(out["dti_n"], errors="coerce")
+            out["dti_n"] = dti_num.mask(dti_num == self.dti_sentinel_value, np.nan).fillna(self.train_dti_median_)
         rev_med = self.train_revenue_median_
         rev_filled = out["revenue"].fillna(rev_med).replace(0, rev_med)
         out["loan_to_revenue"] = (out["loan_amnt"] / rev_filled).clip(

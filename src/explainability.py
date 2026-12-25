@@ -4,23 +4,24 @@ Decision-Aligned Explainability & Adverse-Action Reason Codes.
 1. Decision Reason Codes (`XGBoostReasonCodeExplainer` / `build_decision_reasons`):
    - Single shared function used by scripts/07, api/main.py, and app/app.py.
    - Uses XGBoost TreeSHAP values (raw XGBoost log-odds space, BEFORE Isotonic
-     calibration) for PD-related factors so adverse reasons explain the exact model
-     and exposure rule that produced the underwriting decision.
+     calibration) for PD-related factors so adverse reasons faithfully explain
+     every feature in the model that made the decision (no hidden model features).
    - Records whether the PD cap, ECL cap, or BOTH triggered the decision:
        * If ECL (or BOTH) triggered -> includes the loan size / expected-loss
          exposure limit reason.
-       * Shows ONLY factors that increased risk (SHAP > 0), even if fewer than 3.
+       * Shows ONLY factors that increased risk by at least `min_shap_log_odds`
+         (default 0.05 log-odds), avoiding weak noise reasons.
+       * Guarantees at least 1 reason for every DECLINE or REVIEW (if PD-only
+         triggered and no single feature reaches min_shap_log_odds, falls back
+         to the single largest positive-SHAP risk-increasing factor).
        * APPROVE returns NO adverse reasons ([]).
-       * Fair-lending guardrail: never emits `addr_state` (or any configured
-         excluded feature) as a customer-facing reason; instead tracks how often
-         it would have ranked in the top-N for internal fair-lending governance.
 
 2. Scorecard-Only Explanation (`AdverseActionExplainer`):
    - Kept strictly for explaining the separate 300-900 LR Scorecard points table,
      NOT the XGBoost + ECL underwriting decision.
 """
 
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 import shap
@@ -35,14 +36,16 @@ def build_decision_reasons(
 ) -> Dict[str, object]:
     """
     Single shared function converting one applicant's XGBoost TreeSHAP row + policy
-    trigger into customer-facing adverse-action reason codes and internal audit flags.
+    trigger into adverse-action reason codes.
 
-    Note: `shap_values_row` is in raw XGBoost log-odds space (before Isotonic calibration).
+    Every feature used by the XGBoost model can appear honestly as a reason (no
+    feature suppression). `shap_values_row` is in raw XGBoost log-odds space
+    (before Isotonic calibration).
     """
     cfg = config or {}
     top_n = int(cfg.get("top_n", 3))
+    min_shap = float(cfg.get("min_shap_log_odds", 0.05))
     feature_labels: Dict[str, str] = cfg.get("feature_labels", {})
-    excluded: Set[str] = set(cfg.get("excluded_customer_features", ["addr_state"]))
     exposure_code = str(cfg.get("exposure_reason_code", "ecl_exposure_limit"))
     exposure_label = str(
         cfg.get("exposure_reason_label", "Loan size / expected credit loss exceeds exposure limit")
@@ -64,24 +67,15 @@ def build_decision_reasons(
             "decision": str(decision),
             "trigger": str(trigger),
             "reasons": [],
-            "addr_state_in_raw_top_n": False,
-            "addr_state_raw_rank": None,
             "all_shap_contributions": sorted(all_shap, key=lambda d: d["shap_log_odds"], reverse=True),
         }
 
-    # Strictly risk-increasing PD factors (SHAP > 0 in raw XGBoost log-odds)
+    # Risk-increasing PD factors (SHAP > 0), sorted descending
     pos_drivers = [d for d in all_shap if d["shap_log_odds"] > 0.0]
     pos_drivers.sort(key=lambda d: d["shap_log_odds"], reverse=True)
 
-    # Internal Fair Lending audit: would addr_state have appeared in raw top-N?
-    state_rank = None
-    for idx, item in enumerate(pos_drivers[:top_n], start=1):
-        if item["feature"] == "addr_state":
-            state_rank = idx
-            break
-
-    # Customer-facing drivers: strictly risk-increasing AND excluding protected/proxy features
-    customer_pd_drivers = [d for d in pos_drivers if d["feature"] not in excluded]
+    # Material PD drivers meeting minimum log-odds threshold (do not pad with weak noise)
+    strong_drivers = [d for d in pos_drivers if d["shap_log_odds"] >= min_shap]
 
     reasons: List[Dict[str, object]] = []
     if trigger in ("ECL", "BOTH"):
@@ -93,18 +87,19 @@ def build_decision_reasons(
             }
         )
         # Avoid duplicating raw loan_amnt when exposure limit reason is already included
-        pd_candidates = [d for d in customer_pd_drivers if d["feature"] != "loan_amnt"]
+        pd_candidates = [d for d in strong_drivers if d["feature"] != "loan_amnt"]
         reasons.extend(pd_candidates[: max(0, top_n - 1)])
     else:
-        # PD-only trigger
-        reasons.extend(customer_pd_drivers[:top_n])
+        # PD-only trigger: use material drivers (>= min_shap), but guarantee >= 1 reason
+        if strong_drivers:
+            reasons.extend(strong_drivers[:top_n])
+        elif pos_drivers:
+            reasons.append(pos_drivers[0])
 
     return {
         "decision": str(decision),
         "trigger": str(trigger),
         "reasons": reasons,
-        "addr_state_in_raw_top_n": state_rank is not None,
-        "addr_state_raw_rank": state_rank,
         "all_shap_contributions": sorted(all_shap, key=lambda d: d["shap_log_odds"], reverse=True),
     }
 
@@ -152,14 +147,8 @@ class XGBoostReasonCodeExplainer:
         decisions: np.ndarray,
         triggers: np.ndarray,
         only_adverse: bool = True,
-    ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """
-        Batch decision reason-code extraction using the exact same shared logic.
-        Returns:
-          1. reasons_df: customer-facing reason codes per application
-          2. state_audit_df: internal Fair Lending audit counting how often `addr_state`
-             would have ranked in raw top-N positive SHAP factors
-        """
+    ) -> pd.DataFrame:
+        """Batch decision reason-code extraction using the exact same shared logic."""
         dec_arr = np.asarray(decisions)
         trig_arr = np.asarray(triggers)
         top_n = int(self.config.get("top_n", 3))
@@ -171,14 +160,10 @@ class XGBoostReasonCodeExplainer:
 
         sub_pos = np.where(mask)[0]
         if len(sub_pos) == 0:
-            return pd.DataFrame(), pd.DataFrame()
+            return pd.DataFrame()
 
         shap_mat = self._compute_shap_matrix(X_xgb.iloc[sub_pos])
-
         rows = []
-        state_rank_counts = {1: 0, 2: 0, 3: 0}
-        state_by_dec = {"DECLINE": 0, "REVIEW": 0}
-
         for local_i, orig_i in enumerate(sub_pos):
             res = build_decision_reasons(
                 shap_values_row=shap_mat[local_i],
@@ -187,12 +172,6 @@ class XGBoostReasonCodeExplainer:
                 trigger=str(trig_arr[orig_i]),
                 config=self.config,
             )
-            if res["addr_state_in_raw_top_n"]:
-                rk = int(res["addr_state_raw_rank"])
-                state_rank_counts[rk] = state_rank_counts.get(rk, 0) + 1
-                if res["decision"] in state_by_dec:
-                    state_by_dec[res["decision"]] += 1
-
             rec = {
                 "row_index": int(X_xgb.index[orig_i]),
                 "decision": res["decision"],
@@ -211,24 +190,7 @@ class XGBoostReasonCodeExplainer:
                     rec[f"reason_{k + 1}_text"] = ""
             rows.append(rec)
 
-        reasons_df = pd.DataFrame(rows)
-        total_adv = len(reasons_df)
-        total_state_hits = sum(state_rank_counts.values())
-        state_audit_df = pd.DataFrame(
-            [
-                {
-                    "total_adverse_cases": total_adv,
-                    "addr_state_in_raw_top3_count": total_state_hits,
-                    "addr_state_in_raw_top3_pct": round(total_state_hits / max(total_adv, 1) * 100.0, 2),
-                    "rank_1_count": state_rank_counts.get(1, 0),
-                    "rank_2_count": state_rank_counts.get(2, 0),
-                    "rank_3_count": state_rank_counts.get(3, 0),
-                    "in_decline_count": state_by_dec["DECLINE"],
-                    "in_review_count": state_by_dec["REVIEW"],
-                }
-            ]
-        )
-        return reasons_df, state_audit_df
+        return pd.DataFrame(rows)
 
 
 class AdverseActionExplainer:

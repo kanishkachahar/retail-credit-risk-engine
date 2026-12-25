@@ -8,7 +8,7 @@ Tabs:
   3. Live Applicant Scorer      — Interactive What-If Scorer (CIBIL Score + Calibrated PD + ECL + Reason Codes + Sensitivity)
   4. Underwriting Policies      — 7-policy comparison (Growth / Balanced / Conservative), savings charts, risk bands
   5. Monitoring & Explainability— PSI/CSI traffic lights, monthly AUC/KS/calibration, alert log, SHAP & sample cases
-  6. Macro Stress Testing       — Basel-style recession PD multiplier & LGD shock simulator
+  6. Scenario Analysis          — Deterministic PD multiplier & LGD shock scenario simulator
 """
 
 import json
@@ -136,7 +136,7 @@ def load_artifacts():
 st.title("Retail Credit Risk & Underwriting Decision Engine")
 st.caption(
     "WOE/IV Logistic Scorecard + Calibrated XGBoost Challenger | Expected Credit Loss (PD × EAD × LGD) | "
-    "PSI/CSI Governance | Adverse-Action Reason Codes & SHAP | Basel-Style Macro Stress Testing"
+    "PSI/CSI Governance | Adverse-Action Reason Codes & SHAP | Scenario Analysis"
 )
 
 tabs = st.tabs(
@@ -146,7 +146,7 @@ tabs = st.tabs(
         "3. Live Applicant Scorer",
         "4. Underwriting Policies",
         "5. Monitoring & Explainability",
-        "6. Macro Stress Testing",
+        "6. Scenario Analysis",
     ]
 )
 
@@ -184,12 +184,12 @@ with tabs[0]:
         st.markdown(
             f"""
             ### End-to-End Retail Underwriting Lifecycle
-            1. **Leakage Audit & Out-of-Time Split** — Strips post-approval & lender-proxy columns (`recoveries`, `total_pymnt`, `grade`, `sub_grade`, `int_rate`) and splits chronologically by `issue_d` (70% Train / 15% Validation / 15% OOT Test).
+            1. **Leakage Audit & Out-of-Time Split** — Audits for post-approval/proxy columns (`recoveries`, `total_pymnt`, `grade`, `sub_grade`, `int_rate`, which are absent from this pre-curated extract), drops `id`, `zip_code`, `title`, `desc` plus `addr_state` (fair-lending grounds) and `experience_c` (near-constant) by choice, imputes 38 `dti_n == 999` placeholders with the Train median, and splits chronologically by `issue_d` (70% / 15% / 15%).
             2. **Train-Only WOE / IV Binning** — `WOEBinner` fits quantile and categorical bins strictly on training data with monotonicity governance checks.
-            3. **Interpretable LR Scorecard (300–900)** — Calibrated Logistic Regression + portfolio-anchored PDO scaling (`base_score=650`, `base_odds=4:1`, `PDO=75`) populating all 7 CIBIL-style bands monotonically.
-            4. **Calibrated XGBoost Challenger** — Captures non-linear interactions; Isotonic calibration removes `scale_pos_weight` probability inflation and is validated via Swap-Set Analysis.
-            5. **Expected Credit Loss Decisioning** — `ECL = Calibrated PD × EAD × LGD (60%)` across business-native tiers (`Growth`, `{REC_POLICY}`, `Conservative`) with validation-frozen thresholds.
-            6. **Governance, Transparency & Stress Testing** — Monthly PSI/CSI monitoring, linear WOE reason codes + TreeSHAP, FastAPI `/score` endpoint, and Basel-style recession stress testing.
+            3. **Interpretable LR Scorecard (300–900)** — Calibrated Logistic Regression + portfolio-anchored PDO scaling (`base_score=650`, `base_odds=4:1`, `PDO=75`) populating 7 CIBIL-style bands monotonically.
+            4. **Calibrated XGBoost Challenger** — Captures non-linear interactions (`scale_pos_weight = 1.0` after ablation confirmed no ranking gain from reweighting) with Isotonic calibration and Swap-Set Analysis.
+            5. **Expected Credit Loss & Max-PD Decisioning** — 2D policy (`ECL = Calibrated PD × EAD × LGD (60%)` + PD cap) across `Growth`, `{REC_POLICY}` *(chosen to limit large single-borrower exposures)*, and `Conservative` tiers with validation-frozen thresholds.
+            6. **Governance, Transparency & Scenario Analysis** — Monthly PSI/CSI monitoring, decision-aligned TreeSHAP + exposure-limit reason codes, FastAPI `/score` endpoint with 422 validation, and deterministic PD/LGD scenario analysis.
             """
         )
     with c2:
@@ -304,11 +304,9 @@ with tabs[2]:
             "dti_n": float(dti),
             "loan_amnt": float(loan_amnt),
             "revenue": float(revenue),
-            "experience_c": prep.train_numeric_medians_.get("experience_c", 1.0),
             "home_ownership_n": home_own,
             "emp_length": emp_len,
             "purpose": purpose,
-            "addr_state": prep.cat_modes_.get("addr_state", "CA"),
         }
         row_df = pd.DataFrame([row_dict])
         eng_df = prep.add_engineered_features(row_df)
@@ -343,7 +341,8 @@ with tabs[2]:
             st.subheader("Decision-Aligned Adverse-Action Reasons (XGBoost TreeSHAP + ECL)")
             st.caption(
                 "SHAP values explain raw XGBoost log-odds (before Isotonic calibration). "
-                "Only risk-increasing factors are shown; `addr_state` is excluded from customer reasons."
+                "Only risk-increasing factors >= 0.05 log-odds (plus ECL exposure limit when triggered) are shown; "
+                "every feature in the model can appear honestly (`addr_state` was removed from the model)."
             )
             xgb_exp = art["xgb_explainer"].explain_single(X_xgb, decision, trigger)
             if decision == "APPROVE":
@@ -407,9 +406,9 @@ with tabs[3]:
     thresh_t4 = load_json("05_policy_thresholds.json")
     base_m = int(round(thresh_t4["assumed_lifetime_margin"] * 100)) if thresh_t4 and "assumed_lifetime_margin" in thresh_t4 else 20
     st.info(
-        f"**Policy Selection & Economic Assumptions:** `{REC_POLICY}` was selected strictly on Validation **only among the three operational tiers** "
-        f"(`Growth`, `Balanced`, `Conservative`) subject to a `>= 70%` validation approval floor; `XGB-Cutoff` is an ineligible benchmark "
-        f"(on OOT at {base_m}% margin it approves more — 84.4% vs 75.6% — and achieves higher actual savings `$77.4M` vs `$70.7M`, while `Balanced` has slightly higher expected savings `$97.4M` vs `$95.3M` and a lower approved bad rate `16.8%` vs `17.6%`).\n\n"
+        f"**Policy Selection & Economic Assumptions:** `{REC_POLICY}` is chosen strictly on Validation **among the three operational tiers** "
+        f"(`Growth`, `Balanced`, `Conservative`) with a `>= 70%` validation approval floor as a **choice to limit large single-borrower exposures**, "
+        f"not as the most profitable policy (`XGB-Cutoff` is an ineligible benchmark that approves more applicants and earns higher backtested actual savings on both 2017 Mature OOT and Full OOT).\n\n"
         f"**Why an ECL cap exists:** With lifetime margin proportional to loan size (assumed **{base_m}%** on repaid principal; no interest rate/term in data), "
         f"the profit-optimal rule is a pure PD cutoff `margin / (margin + LGD) = 25%`. The ECL dollar cap acts as a **single-borrower exposure limit**, not a profit optimizer. "
         f"`REVIEW` incurs `$50/case` with **no modelled loss-reduction benefit** (`review_recovery_eff = 0`)."
@@ -511,8 +510,9 @@ with tabs[4]:
     st.markdown("---")
     st.subheader("Decision-Aligned Explainability: XGBoost TreeSHAP & Adverse-Action Reason Codes")
     st.caption(
-        "TreeSHAP explains raw XGBoost log-odds (before Isotonic calibration). Customer-facing reason codes include only risk-increasing factors "
-        "(SHAP > 0) plus the exposure-limit reason when ECL triggers, return no reasons for APPROVE, and exclude `addr_state`."
+        "TreeSHAP explains raw XGBoost log-odds (before Isotonic calibration). Reason codes include only risk-increasing factors "
+        "(SHAP >= 0.05 log-odds, falling back to the top positive factor if needed) plus the exposure-limit reason when ECL triggers, "
+        "and return no reasons for APPROVE. `addr_state` was removed from the model on fair-lending grounds after an earlier audit found it ranked top-3 in 13.8% of adverse cases."
     )
     e1, e2 = st.columns(2)
     with e1:
@@ -528,24 +528,19 @@ with tabs[4]:
         show_img("07_shap_dependence_loan_to_revenue.png", caption="SHAP Dependence: Loan-to-Revenue Ratio")
         show_img("07_shap_dependence_loan_amnt.png", caption="SHAP Dependence: Loan Amount")
 
-    state_audit = load_csv("07_internal_fair_lending_state_audit.csv")
-    if state_audit is not None:
-        st.subheader("Internal Fair-Lending Audit (`addr_state` Never Shown to Applicants)")
-        st.dataframe(state_audit, width="stretch", hide_index=True)
-
     sample_df = load_csv("07_sample_explanations.csv")
     if sample_df is not None:
         st.subheader("Sample Applicant Decision & Reason-Code Walkthrough (PD-Only, ECL-Only, Both, Review, Approve)")
         st.dataframe(sample_df, width="stretch", hide_index=True)
 
 # ═══════════════════════════════════════════════════════════════════════════
-# TAB 6: BASEL-STYLE MACRO STRESS TESTING
+# TAB 6: SCENARIO ANALYSIS
 # ═══════════════════════════════════════════════════════════════════════════
 with tabs[5]:
-    st.header("Basel-Style Macroeconomic Stress-Testing Simulator")
+    st.header("Scenario Analysis: PD & LGD Sensitivity Simulator")
     st.caption(
-        "Simulate adverse macroeconomic regimes (recession PD shocks and collateral/recovery LGD stress) "
-        "on the OOT Test portfolio under validation-frozen underwriting thresholds."
+        "Deterministic scenario analysis multiplying calibrated PD (`1.0×–2.0×`) and varying LGD (`50%–85%`) "
+        "on the OOT Test sample under validation-frozen underwriting thresholds."
     )
 
     stress_df = load_csv("05_oot_stress_sample.csv")
@@ -626,7 +621,7 @@ with tabs[5]:
             )
         sc_table = pd.DataFrame(sc_rows)
         st.subheader(
-            f"Stress Scenario Ladder — {stress_tier} Tier "
+            f"Scenario Analysis Ladder — {stress_tier} Tier "
             f"(ECL: ≥${rev_t:,.0f}/${dec_t:,.0f} | PD: ≥{pd_rev_t*100:.1f}%/{pd_dec_t*100:.1f}%)"
         )
         st.dataframe(sc_table, width="stretch", hide_index=True)
@@ -645,9 +640,9 @@ with tabs[5]:
             ax.plot(mults, apr_curve, color="#27AE60", linewidth=2.2, label="Approve %")
             ax.plot(mults, dec_curve, color="#E74C3C", linewidth=2.2, label="Decline %")
             ax.axvline(pd_mult, color="#2C3E50", linestyle="--", label=f"Selected ({pd_mult:.2f}×)")
-            ax.set_xlabel("Recession PD Multiplier")
+            ax.set_xlabel("PD Multiplier")
             ax.set_ylabel("Share of Applications (%)")
-            ax.set_title(f"Automatic Risk Tightening Under Stress (LGD={int(stressed_lgd*100)}%)", fontweight="bold")
+            ax.set_title(f"Decision Mix Sensitivity Under PD Shock (LGD={int(stressed_lgd*100)}%)", fontweight="bold")
             ax.legend(fontsize=8.5)
             ax.grid(True, alpha=0.3)
             st.pyplot(fig)
@@ -658,7 +653,7 @@ with tabs[5]:
             x_pos = np.arange(len(sc_table))
             ax.barh(sc_table["Scenario"][::-1], sc_table["Total Unfiltered ECL ($M)"][::-1], color="#8E44AD", alpha=0.88)
             ax.set_xlabel("Total Unfiltered Sample ECL ($ Millions)")
-            ax.set_title("Portfolio Loss Exposure Across Macro Regimes", fontweight="bold")
+            ax.set_title("Portfolio Loss Exposure Across PD / LGD Scenarios", fontweight="bold")
             ax.grid(True, axis="x", alpha=0.3)
             st.pyplot(fig)
             plt.close(fig)

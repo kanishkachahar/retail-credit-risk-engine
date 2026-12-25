@@ -6,7 +6,7 @@ calibration (Brier Score, Expected Calibration Error), decile lift tables,
 and bootstrap 95% confidence intervals.
 """
 
-from typing import Callable, Dict, Tuple
+from typing import Callable, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score, roc_curve
@@ -94,18 +94,22 @@ def bootstrap_metric_ci(
     y_prob: np.ndarray,
     metric_fn: Callable[[np.ndarray, np.ndarray], float],
     n_bootstrap: int = 200,
-    sample_size: int = 50_000,
+    sample_size: Optional[int] = None,
     alpha: float = 0.05,
     seed: int = 42,
 ) -> Tuple[float, float, float]:
-    """Compute point estimate and (1-alpha) bootstrap confidence interval."""
+    """
+    Compute point estimate and (1-alpha) percentile bootstrap confidence interval.
+    Resamples the full evaluation split (len(y_true)) by default so CI widths reflect
+    true sample size rather than subsampling artificially.
+    """
     y_arr = np.asarray(y_true, dtype=int)
     p_arr = np.asarray(y_prob, dtype=float)
     point = float(metric_fn(y_arr, p_arr))
 
     rng = np.random.default_rng(seed)
     n = len(y_arr)
-    m = min(n, sample_size)
+    m = n if sample_size is None else min(n, int(sample_size))
     vals = []
     for _ in range(n_bootstrap):
         idx = rng.integers(0, n, size=m)
