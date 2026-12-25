@@ -173,8 +173,8 @@ def test_ecl_only_decline_and_api_matches_script_07_exactly():
     assert api_pairs == direct_pairs
 
 
-def test_api_returns_422_for_unknown_categories_removed_fields_and_loan_limit():
-    """Unknown categorical values, removed model fields, and loan amounts above $40,000 must return HTTP 422."""
+def test_api_returns_422_for_unknown_categories_removed_fields_and_scope_limits():
+    """Unknown categories, removed fields, and out-of-scope FICO/income/loan values must return HTTP 422."""
     valid_base = {
         "fico_n": 710,
         "dti_n": 18.0,
@@ -197,3 +197,58 @@ def test_api_returns_422_for_unknown_categories_removed_fields_and_loan_limit():
         bad_payload[bad_field] = bad_val
         resp = client.post("/score", json=bad_payload)
         assert resp.status_code == 422, f"Expected 422 for {bad_field}={bad_val}, got {resp.status_code}"
+
+    # Explicit model-scope checks: income=1, FICO=300, loan=499 must return 422 "outside model scope"
+    for scope_payload in [
+        dict(valid_base, revenue=1, loan_amnt=10000),
+        dict(valid_base, fico_n=300, loan_amnt=3000),
+        dict(valid_base, loan_amnt=499),
+    ]:
+        resp = client.post("/score", json=scope_payload)
+        assert resp.status_code == 422, f"Expected 422 for {scope_payload}, got {resp.status_code}"
+        assert "outside model scope" in resp.text.lower()
+
+
+def test_api_scope_override_blocks_auto_approve_above_60pct_loan_to_income():
+    """FICO 720 with loan $18,000 and income $10,000 (180% LTI > 60%) must NOT return APPROVE."""
+    payload = {
+        "fico_n": 720,
+        "dti_n": 15.0,
+        "loan_amnt": 18000,
+        "revenue": 10000,
+        "home_ownership_n": "MORTGAGE",
+        "emp_length": "10+ years",
+        "purpose": "debt_consolidation",
+        "policy_tier": "Balanced",
+    }
+    resp = client.post("/score", json=payload)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["decision"] != "APPROVE"
+    if body["decision_trigger"] == "SCOPE":
+        assert body["decision"] == "REVIEW"
+        assert len(body["top_reason_codes"]) == 1
+        assert body["top_reason_codes"][0]["feature"] == "model_scope_loan_to_income"
+
+
+def test_api_returns_422_for_nan_and_infinite_inputs():
+    """NaN (FICO, income, DTI, loan) and Infinity (income) must return clean 422 without echoing NaN."""
+    base = (
+        '{"fico_n": 710, "dti_n": 18.0, "loan_amnt": 12000, "revenue": 75000, '
+        '"home_ownership_n": "MORTGAGE", "emp_length": "10+ years", '
+        '"purpose": "debt_consolidation", "policy_tier": "Balanced"}'
+    )
+    bad_payloads = [
+        base.replace('"fico_n": 710', '"fico_n": NaN'),
+        base.replace('"revenue": 75000', '"revenue": NaN'),
+        base.replace('"dti_n": 18.0', '"dti_n": NaN'),
+        base.replace('"loan_amnt": 12000', '"loan_amnt": NaN'),
+        base.replace('"revenue": 75000', '"revenue": Infinity'),
+    ]
+    for raw_body in bad_payloads:
+        resp = client.post("/score", content=raw_body, headers={"Content-Type": "application/json"})
+        assert resp.status_code == 422, f"Expected 422 for {raw_body}, got {resp.status_code}"
+        detail = resp.json()["detail"]
+        assert len(detail) >= 1
+        for item in detail:
+            assert set(item.keys()) == {"type", "loc", "msg"}

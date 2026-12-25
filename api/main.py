@@ -25,8 +25,10 @@ from typing import Dict, List, Literal, Optional
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -35,7 +37,11 @@ if str(ROOT) not in sys.path:
 from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
-from src.expected_loss import ExpectedLossEngine
+from src.expected_loss import (
+    ExpectedLossEngine,
+    apply_scope_override,
+    validate_application_scope,
+)
 from src.explainability import XGBoostReasonCodeExplainer
 from src.scorecard import CreditScorecard
 
@@ -48,6 +54,20 @@ app = FastAPI(
     description="Real-time credit scoring microservice powered by WOE/IV Logistic Scorecard + Calibrated XGBoost ECL Engine.",
     version=str(CFG["project"]["version"]),
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return sanitized 422 errors (type, loc, msg only) so NaN/Inf inputs are never echoed into JSON."""
+    sanitized = [
+        {
+            "type": err.get("type"),
+            "loc": list(err.get("loc", [])),
+            "msg": err.get("msg"),
+        }
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": sanitized})
 
 
 @lru_cache(maxsize=1)
@@ -86,18 +106,27 @@ def _validate_category(field_name: str, value: str) -> str:
 
 
 class LoanApplication(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    fico_n: float = Field(..., ge=300, le=850, description="Applicant FICO bureau score")
+    fico_n: float = Field(..., description="Applicant FICO bureau score (model scope: 660–850)")
     dti_n: float = Field(..., ge=0.0, le=100.0, description="Debt-to-income ratio (%)")
-    loan_amnt: float = Field(..., gt=0.0, le=40_000.0, description="Requested loan amount ($; max $40,000 matching dataset support)")
-    revenue: float = Field(..., gt=0.0, description="Stated annual income / revenue ($)")
+    loan_amnt: float = Field(..., description="Requested loan amount ($; model scope: $500–$40,000)")
+    revenue: float = Field(..., description="Stated annual income / revenue ($; model scope: >= $10,000)")
     home_ownership_n: str = Field(default="MORTGAGE", description="Housing status")
     emp_length: str = Field(default="10+ years", description="Employment length")
     purpose: str = Field(default="debt_consolidation", description="Loan purpose")
     policy_tier: Literal["Growth", "Balanced", "Conservative"] = Field(
         default="Balanced", description="Underwriting ECL + PD policy tier"
     )
+
+    @model_validator(mode="after")
+    def check_model_scope(self) -> "LoanApplication":
+        scope_err = validate_application_scope(
+            self.fico_n, self.revenue, self.loan_amnt, CFG.get("model_scope", {})
+        )
+        if scope_err:
+            raise ValueError(scope_err)
+        return self
 
     @field_validator("home_ownership_n")
     @classmethod
@@ -136,7 +165,7 @@ class ScoreResponse(BaseModel):
     pd_review_threshold: float
     pd_decline_threshold: float
     decision: Literal["APPROVE", "REVIEW", "DECLINE"]
-    decision_trigger: Literal["NONE", "PD", "ECL", "BOTH"]
+    decision_trigger: Literal["NONE", "PD", "ECL", "BOTH", "SCOPE"]
     top_reason_codes: List[ReasonCodeItem]
     explanation_note: str
 
@@ -201,15 +230,22 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
     decision = str(decs[0])
     trigger = str(trigs[0])
 
-    exp = xgb_explainer.explain_single(X_xgb, decision, trigger)
-    reasons = [
-        ReasonCodeItem(
-            feature=r["feature"],
-            shap_log_odds=r["shap_log_odds"],
-            label=r["label"],
-        )
-        for r in exp["reasons"]
-    ]
+    decision, trigger, scope_reason = apply_scope_override(
+        decision, trigger, float(payload.loan_amnt), float(payload.revenue), CFG.get("model_scope", {})
+    )
+
+    if scope_reason is not None:
+        reasons = [ReasonCodeItem(**scope_reason)]
+    else:
+        exp = xgb_explainer.explain_single(X_xgb, decision, trigger)
+        reasons = [
+            ReasonCodeItem(
+                feature=r["feature"],
+                shap_log_odds=r["shap_log_odds"],
+                label=r["label"],
+            )
+            for r in exp["reasons"]
+        ]
 
     min_shap = float(CFG["reason_codes"].get("min_shap_log_odds", 0.05))
     return ScoreResponse(

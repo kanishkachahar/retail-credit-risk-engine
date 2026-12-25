@@ -8,7 +8,11 @@ from src.binning import WOEBinner
 from src.config import load_config
 from src.data_pipeline import FeaturePreprocessor, chronological_oot_split, clean_raw_dataset
 from src.evaluation import ece_score, gini_coefficient, ks_statistic
-from src.expected_loss import ExpectedLossEngine
+from src.expected_loss import (
+    ExpectedLossEngine,
+    apply_scope_override,
+    validate_application_scope,
+)
 from src.explainability import AdverseActionExplainer, build_decision_reasons
 from src.monitoring import calculate_psi, compute_csi, psi_status
 from src.scorecard import CreditScorecard
@@ -329,3 +333,29 @@ def test_decision_reason_codes_min_shap_and_all_model_features_allowed():
         res_f = build_decision_reasons(vec, model_feats, "DECLINE", "PD", rc_cfg)
         assert len(res_f["reasons"]) == 1
         assert res_f["reasons"][0]["feature"] == expected_feat
+
+
+def test_shared_model_scope_validation_and_override():
+    """Shared scope checks reject out-of-scope inputs and escalate APPROVE -> REVIEW/SCOPE above 0.6x income."""
+    cfg = load_config()
+    scope_cfg = cfg["model_scope"]
+
+    assert validate_application_scope(720, 60000, 10000, scope_cfg) is None
+    assert "outside model scope" in validate_application_scope(300, 60000, 3000, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(720, 1, 10000, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(720, 60000, 499, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(720, 60000, 40001, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(float("nan"), 60000, 10000, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(720, float("inf"), 10000, scope_cfg).lower()
+    assert "outside model scope" in validate_application_scope(720, 60000, float("nan"), scope_cfg).lower()
+
+    # Loan > 0.6 * income converts APPROVE -> REVIEW with trigger SCOPE and reason
+    d1, t1, r1 = apply_scope_override("APPROVE", "NONE", 18000, 10000, scope_cfg)
+    assert (d1, t1) == ("REVIEW", "SCOPE")
+    assert r1 is not None and r1["feature"] == "model_scope_loan_to_income"
+
+    # REVIEW and DECLINE remain unchanged even when loan > 0.6 * income
+    d2, t2, r2 = apply_scope_override("REVIEW", "PD", 18000, 10000, scope_cfg)
+    assert (d2, t2, r2) == ("REVIEW", "PD", None)
+    d3, t3, r3 = apply_scope_override("DECLINE", "ECL", 18000, 10000, scope_cfg)
+    assert (d3, t3, r3) == ("DECLINE", "ECL", None)

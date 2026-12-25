@@ -155,6 +155,18 @@ expected_loss:
       pd_review_pct: 0.08
   recommended_policy: "Balanced"
 
+model_scope:
+  # Live API & dashboard guardrails keeping requests inside training support
+  # (not applied retroactively to historical backtests)
+  min_fico: 660.0
+  max_fico: 850.0
+  min_revenue: 10000.0
+  min_loan_amnt: 500.0
+  max_loan_amnt: 40000.0
+  max_auto_approve_loan_to_income: 0.60
+  scope_reason_code: "model_scope_loan_to_income"
+  scope_reason_label: "Requested loan exceeds 60% of stated annual income (manual review required)"
+
 monitoring:
   mature_oot_cutoff: "2017-12-31"   # Main OOT view excludes immature 2018 originations (right-censoring)
   psi_amber: 0.10

@@ -20,7 +20,11 @@ from src.evaluation import (
     bootstrap_metric_ci,
     decile_table,
 )
-from src.expected_loss import ExpectedLossEngine
+from src.expected_loss import (
+    ExpectedLossEngine,
+    validate_application_scope,
+    apply_scope_override,
+)
 from src.monitoring import calculate_psi, compute_csi, psi_status
 from src.explainability import (
     AdverseActionExplainer,

@@ -19,8 +19,8 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 | Model | Features | KS | ROC-AUC | ECE |
 |---|---:|---:|---:|---:|
-| **LR Scorecard (Calibrated)** | 6 WOE | 0.232 | 0.662 | 0.004 |
-| **XGBoost Challenger (Isotonic)** | 8 clean | **0.253** | **0.677** | 0.006 |
+| **LR Scorecard (Calibrated)** | 6 WOE | 0.232 | 0.662 | 0.0039 |
+| **XGBoost Challenger (Isotonic)** | 8 clean | **0.253** | **0.677** | 0.0055 |
 
 ### Policies at Assumed 20% Lifetime Margin & 60% LGD (2017 Mature OOT)
 
@@ -56,11 +56,11 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 ## How It Works
 
-1. **Leakage Audit & OOT Split (`01`):** Drops ID/text fields (`id`, `zip_code`, `title`, `desc`), excludes `experience_c` (near-constant) and `addr_state` (removed on fair-lending grounds after an earlier audit found it in the top-3 drivers for `13.8%` of adverse cases, at a `~0.007` 2017 OOT KS cost), imputes `38` sentinel `dti_n == 999` values using the Train median (`17.60`), and splits chronologically `70/15/15` on `issue_d`.
+1. **Leakage Audit & OOT Split (`01`):** Drops ID/text fields (`id`, `zip_code`, `title`, `desc`), excludes `experience_c` (near-constant) and `addr_state` (removed on fair-lending grounds after an earlier audit found it in the top-3 drivers for `13.8%` of adverse cases, at a `~0.007` 2017 OOT KS cost), imputes `38` sentinel `dti_n == 999` values using the Train median (`17.60`), and splits `70/15/15` sorted by month (`issue_d`; boundary months `2016-04` and `2017-02` appear in two splits).
 2. **Champion & Challenger (`02`–`04`):** Fits a Train-only WOE/IV Logistic Scorecard (300–900 PDO scale) alongside an 8-feature XGBoost Challenger (`scale_pos_weight = 1.0`, Isotonic calibration fit on Validation).
 3. **2D Underwriting Policy (`05`):** Applies the stricter of Validation-frozen PD and ECL cutoffs in one shared function (`src/expected_loss.py`) across `Growth`, `Balanced`, and `Conservative` tiers.
 4. **Monitoring & Explainability (`06`–`07`):** Tracks PSI/CSI and 139 monthly cohorts (`235` alerts: `210` in Train, `0` in Validation/2017 OOT, `25` in immature 2018 OOT), and generates decision-aligned TreeSHAP + exposure-limit reason codes (`min_shap_log_odds = 0.05`, no hidden features, `[]` for `APPROVE`).
-5. **Serving (`api/`, `app/`):** FastAPI `/score` microservice (HTTP 422 validation for unknown categories and `loan_amnt > $40,000`) and a 6-tab Streamlit dashboard with PD/LGD scenario analysis.
+5. **Serving & Scope Guardrails (`api/`, `app/`):** FastAPI `/score` microservice and 6-tab Streamlit dashboard share model-scope checks (HTTP `422 "outside model scope"` for `FICO < 660`, `income < $10,000`, `loan < $500` or `> $40,000`, or unknown categories; `loan > 0.6 × income` escalates `APPROVE → REVIEW` with trigger `SCOPE`) plus PD/LGD scenario analysis.
 
 ```text
 retail-credit-risk-engine/
@@ -112,6 +112,7 @@ retail-credit-risk-engine/
 - **Assumed LGD (60%) & Lifetime Margin (20%):** The extract lacks recoveries, interest rates, and loan terms, so LGD and net margin are explicit assumptions (break-even sensitivity is reported in [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 - **No Modelled Benefit for `REVIEW`:** `review_recovery_eff = 0.0`, so manual review incurs a `$50` operational cost without crediting unverified loss reduction.
 - **No Reject Inference:** Models are trained only on approved historical Lending Club loans without parceling or augmentation for rejected applicants.
+- **Validation Reuse & Scope Checks:** Validation is used for early stopping, calibration, thresholds, and policy selection; live API/dashboard model-scope checks (`FICO >= 660`, `income >= $10,000`, `loan $500–$40,000`, `loan > 0.6 × income → REVIEW`) are not included in the historical backtests.
 - **Model Disagreement on Extreme Profiles:** On 2017 Mature OOT, calibrated XGBoost and LR Scorecard PDs differ by `> 15 pp` on `1,429` loans (`0.98%`, actual default rate `42.4%`); in `1,394` cases where XGBoost was higher, XGBoost (`41%`) was much closer to actual default (`43%`) than the scorecard (`22%`), while the remaining `35` cases are too small to conclude which model is better.
 
 ---

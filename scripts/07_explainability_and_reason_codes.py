@@ -240,7 +240,11 @@ def main() -> None:
     sg_plot = shap_global.sort_values("mean_abs_shap", ascending=True)
     ax.barh(sg_plot["feature"], sg_plot["mean_abs_shap"], color="#E74C3C", alpha=0.88)
     ax.set_xlabel("Mean |SHAP Value| (Raw XGBoost Log-Odds Impact)")
-    ax.set_title("Global Feature Importance via TreeSHAP (OOT Test)", fontweight="bold")
+    ax.set_title(
+        "Global Feature Importance via TreeSHAP (Raw XGBoost Log-Odds)\n"
+        "Stratified Sample of 5,000 Full OOT Loans (2,500 Defaults, 2,500 Repaid)",
+        fontweight="bold",
+    )
     for idx, val in enumerate(sg_plot["mean_abs_shap"]):
         ax.text(val + 0.004, idx, f"{val:.3f}", va="center", fontsize=8.5)
     plt.tight_layout()

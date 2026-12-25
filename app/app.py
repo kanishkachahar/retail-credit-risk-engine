@@ -29,7 +29,11 @@ sys.path.insert(0, str(ROOT))
 from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
-from src.expected_loss import ExpectedLossEngine
+from src.expected_loss import (
+    ExpectedLossEngine,
+    apply_scope_override,
+    validate_application_scope,
+)
 from src.explainability import AdverseActionExplainer, XGBoostReasonCodeExplainer
 from src.scorecard import CreditScorecard
 
@@ -156,24 +160,29 @@ tabs = st.tabs(
 with tabs[0]:
     st.header("Executive Summary & Pipeline Architecture")
     meta = load_json("01_dataset_metadata.json")
-    comp_df = load_csv("04_lr_vs_xgb_comparison.csv")
-    pol_df = load_csv("05_policy_comparison.csv")
+    mat_comp_df = load_csv("06_oot_maturity_comparison.csv")
+    pol_mat_df = load_csv("05_policy_comparison_mature.csv")
     mon_json = load_json("06_monitoring_summary.json")
     split_df = load_csv("01_split_summary.csv")
 
-    if comp_df is not None and pol_df is not None:
-        oot_lr = comp_df[(comp_df["split"] == "OOT Test") & (comp_df["model"].str.contains("LR"))].iloc[0]
-        oot_xgb = comp_df[(comp_df["split"] == "OOT Test") & (comp_df["model"].str.contains("XGBoost"))].iloc[0]
-        rec_row = pol_df[pol_df["policy_code"] == REC_POLICY].iloc[0]
+    if mat_comp_df is not None and pol_mat_df is not None:
+        mat_rows = mat_comp_df[mat_comp_df["oot_view"].str.contains("Mature")]
+        oot_lr = mat_rows[mat_rows["model"].str.contains("LR")].iloc[0]
+        oot_xgb = mat_rows[mat_rows["model"].str.contains("XGBoost")].iloc[0]
+        rec_row = pol_mat_df[pol_mat_df["policy_code"] == REC_POLICY].iloc[0]
 
+        st.caption(
+            f"Headline KPIs reflect **2017 Mature OOT** (`<= 2017-12`, N = {int(oot_xgb['n_loans']):,}, "
+            f"observed DR = {oot_xgb['default_rate_pct']:.2f}%). PSI reflects Train → Full OOT."
+        )
         k1, k2, k3, k4, k5 = st.columns(5)
         k1.metric("Dataset Size", f"{meta['n_clean_rows']:,}" if meta else "~1.35M")
-        k2.metric("LR Scorecard OOT KS", f"{oot_lr['ks']:.4f}", f"AUC {oot_lr['roc_auc']:.4f}")
-        k3.metric("XGBoost OOT KS", f"{oot_xgb['ks']:.4f}", f"Brier {oot_xgb['brier']:.4f}")
+        k2.metric("LR Scorecard (2017 OOT KS)", f"{oot_lr['ks']:.3f}", f"AUC {oot_lr['roc_auc']:.3f} | ECE {oot_lr['ece']:.4f}")
+        k3.metric("XGBoost (2017 OOT KS)", f"{oot_xgb['ks']:.3f}", f"AUC {oot_xgb['roc_auc']:.3f} | ECE {oot_xgb['ece']:.4f}")
         k4.metric(
-            f"{REC_POLICY} Tier Savings",
-            f"${rec_row['expected_savings']/1e6:,.1f}M",
-            f"Approve {rec_row['approve_pct']:.1f}%",
+            f"{REC_POLICY} 2017 Actual Savings",
+            f"${rec_row['actual_savings']/1e6:,.0f}M",
+            f"Exp ${rec_row['expected_savings']/1e6:,.0f}M | Apr {rec_row['approve_pct']:.1f}%",
         )
         if mon_json:
             psi_pd = mon_json["psi_train_to_test"].get("XGB Calibrated PD", 0.0)
@@ -274,17 +283,24 @@ with tabs[2]:
         lgd = float(thresh_json["lgd"])
         fico_lo, fico_hi = meta["fico_range"] if meta else (662, 848)
 
+        scope_cfg = CFG.get("model_scope", {})
+        min_fico = int(scope_cfg.get("min_fico", 660))
+        max_fico = int(scope_cfg.get("max_fico", 850))
+        min_rev = int(scope_cfg.get("min_revenue", 10_000))
+        min_loan = int(scope_cfg.get("min_loan_amnt", 500))
+        max_loan = int(scope_cfg.get("max_loan_amnt", 40_000))
+
         tiers = list(thresh_json["constrained_ecl_thresholds"].keys())
         default_tier_idx = tiers.index(REC_POLICY) if REC_POLICY in tiers else 0
 
         in1, in2, in3 = st.columns(3)
         with in1:
-            fico = st.slider("FICO Score (fico_n)", min_value=int(fico_lo), max_value=int(fico_hi), value=700, step=2)
+            fico = st.slider("FICO Score (fico_n)", min_value=min_fico, max_value=max_fico, value=700, step=2)
             dti = st.slider("Debt-to-Income Ratio (dti_n, %)", min_value=0.0, max_value=40.0, value=18.0, step=0.5)
             selected_tier = st.selectbox("Underwriting Policy Tier", options=tiers, index=default_tier_idx)
         with in2:
-            loan_amnt = st.slider("Requested Loan Amount ($)", min_value=1_000, max_value=40_000, value=15_000, step=500)
-            revenue = st.slider("Annual Income / Revenue ($)", min_value=15_000, max_value=250_000, value=65_000, step=2_500)
+            loan_amnt = st.slider("Requested Loan Amount ($)", min_value=min_loan, max_value=max_loan, value=15_000, step=500)
+            revenue = st.slider("Annual Income / Revenue ($)", min_value=min_rev, max_value=250_000, value=65_000, step=2_500)
         with in3:
             ho_opts = prep.cat_vocab_.get("home_ownership_n", ["MORTGAGE", "RENT", "OWN"])
             home_own = st.selectbox("Home Ownership", options=ho_opts, index=0)
@@ -292,6 +308,10 @@ with tabs[2]:
             emp_len = st.selectbox("Employment Length", options=emp_opts, index=0)
             purp_opts = prep.cat_vocab_.get("purpose", ["debt_consolidation", "credit_card", "home_improvement"])
             purpose = st.selectbox("Loan Purpose", options=purp_opts, index=0)
+
+        scope_err = validate_application_scope(float(fico), float(revenue), float(loan_amnt), scope_cfg)
+        if scope_err:
+            st.error(scope_err)
 
         tier_cfg = thresh_json["constrained_ecl_thresholds"][selected_tier]
         tier_rev = float(tier_cfg["review_threshold"])
@@ -317,10 +337,13 @@ with tabs[2]:
         cal_xgb_pd = float(calibrator.predict([raw_xgb_pd])[0])
         cal_lr_pd = float(sc.predict_proba(X_woe, calibrated=True)[0])
         credit_score = int(sc.predict_score(X_woe)[0])
-        ecl_val = cal_xgb_pd * loan_amnt * lgd
+        ecl_val = round(cal_xgb_pd * loan_amnt * lgd, 2)
         decs, trigs = ExpectedLossEngine.diagnose_policy_trigger([cal_xgb_pd], [ecl_val], tier_cfg)
         decision = str(decs[0])
         trigger = str(trigs[0])
+        decision, trigger, scope_reason = apply_scope_override(
+            decision, trigger, float(loan_amnt), float(revenue), scope_cfg
+        )
 
         st.markdown("---")
         m1, m2, m3, m4, m5 = st.columns(5)
@@ -338,19 +361,22 @@ with tabs[2]:
 
         r_col, s_col = st.columns(2)
         with r_col:
-            st.subheader("Decision-Aligned Adverse-Action Reasons (XGBoost TreeSHAP + ECL)")
+            st.subheader("Decision-Aligned Adverse-Action Reasons (XGBoost TreeSHAP + ECL + Scope)")
             st.caption(
                 "SHAP values explain raw XGBoost log-odds (before Isotonic calibration). "
-                "Only risk-increasing factors >= 0.05 log-odds (plus ECL exposure limit when triggered) are shown; "
+                "Only risk-increasing factors >= 0.05 log-odds (plus ECL exposure limit or model-scope affordability rule when triggered) are shown; "
                 "every feature in the model can appear honestly (`addr_state` was removed from the model)."
             )
-            xgb_exp = art["xgb_explainer"].explain_single(X_xgb, decision, trigger)
-            if decision == "APPROVE":
-                st.success("Application Approved — no adverse-action reason codes apply.")
-            elif len(xgb_exp["reasons"]) > 0:
-                st.dataframe(pd.DataFrame(xgb_exp["reasons"]), width="stretch", hide_index=True)
+            if scope_reason is not None:
+                st.dataframe(pd.DataFrame([scope_reason]), width="stretch", hide_index=True)
             else:
-                st.info("No positive customer-facing risk drivers exceeded zero.")
+                xgb_exp = art["xgb_explainer"].explain_single(X_xgb, decision, trigger)
+                if decision == "APPROVE":
+                    st.success("Application Approved — no adverse-action reason codes apply.")
+                elif len(xgb_exp["reasons"]) > 0:
+                    st.dataframe(pd.DataFrame(xgb_exp["reasons"]), width="stretch", hide_index=True)
+                else:
+                    st.info("No positive customer-facing risk drivers exceeded zero.")
 
             with st.expander("Scorecard-Only Explanation (LR 300–900 WOE Points — Not Used for Decision)"):
                 lr_explainer = AdverseActionExplainer(sc, CFG["reason_codes"])
@@ -362,13 +388,19 @@ with tabs[2]:
                 )
 
         with s_col:
-            st.subheader("2D Policy Sensitivity Across Loan Amounts")
-            sweep_amnts = np.linspace(2_000, 40_000, 39)
+            st.subheader("2D Policy + Scope Sensitivity Across Loan Amounts")
+            sweep_amnts = np.linspace(min_loan, max_loan, 40)
             sweep_df = pd.DataFrame([dict(row_dict, loan_amnt=float(a)) for a in sweep_amnts])
             sweep_X = prep.transform_for_xgb(sweep_df)
             sweep_pd = calibrator.predict(xgb_model.predict_proba(sweep_X)[:, 1])
             sweep_ecl = sweep_pd * sweep_amnts * lgd
-            sweep_decs = ExpectedLossEngine.apply_tier_policy(sweep_pd, sweep_ecl, tier_cfg)
+            raw_sweep_decs, raw_sweep_trigs = ExpectedLossEngine.diagnose_policy_trigger(sweep_pd, sweep_ecl, tier_cfg)
+            sweep_decs = np.array(
+                [
+                    apply_scope_override(str(d), str(t), float(a), float(revenue), scope_cfg)[0]
+                    for d, t, a in zip(raw_sweep_decs, raw_sweep_trigs, sweep_amnts)
+                ]
+            )
 
             dec_colors = {"APPROVE": "#27AE60", "REVIEW": "#F39C12", "DECLINE": "#E74C3C"}
             fig, ax = plt.subplots(figsize=(7, 4))
@@ -404,17 +436,34 @@ with tabs[2]:
 with tabs[3]:
     st.header("Expected Credit Loss Decisioning & Policy Comparison")
     thresh_t4 = load_json("05_policy_thresholds.json")
+    pol_mat_df = load_csv("05_policy_mature_vs_full.csv")
     base_m = int(round(thresh_t4["assumed_lifetime_margin"] * 100)) if thresh_t4 and "assumed_lifetime_margin" in thresh_t4 else 20
+    base_lgd_pct = int(round(thresh_t4["lgd"] * 100)) if thresh_t4 and "lgd" in thresh_t4 else 60
+    opt_pd_pct = base_m / (base_m + base_lgd_pct) * 100.0
+    period_note = ""
+    if pol_mat_df is not None and REC_POLICY in set(pol_mat_df["policy_code"]) and "XGB-Cutoff" in set(pol_mat_df["policy_code"]):
+        pm = pol_mat_df.set_index("policy_code")
+        rec_mat = float(pm.loc[REC_POLICY, "actual_savings_mature"]) / 1e6
+        xgb_mat = float(pm.loc["XGB-Cutoff", "actual_savings_mature"]) / 1e6
+        rec_full = float(pm.loc[REC_POLICY, "actual_savings_full"]) / 1e6
+        xgb_full = float(pm.loc["XGB-Cutoff", "actual_savings_full"]) / 1e6
+        mat_winner = REC_POLICY if rec_mat >= xgb_mat else "XGB-Cutoff"
+        full_winner = REC_POLICY if rec_full >= xgb_full else "XGB-Cutoff"
+        period_note = (
+            f" On actual backtested savings at {base_m}% margin, **`{mat_winner}` leads on 2017 Mature OOT** "
+            f"(`{REC_POLICY}` ${rec_mat:.1f}M vs `XGB-Cutoff` ${xgb_mat:.1f}M), while **`{full_winner}` leads on Full OOT** "
+            f"(`{REC_POLICY}` ${rec_full:.1f}M vs `XGB-Cutoff` ${xgb_full:.1f}M)."
+        )
     st.info(
         f"**Policy Selection & Economic Assumptions:** `{REC_POLICY}` is chosen strictly on Validation **among the three operational tiers** "
         f"(`Growth`, `Balanced`, `Conservative`) with a `>= 70%` validation approval floor as a **choice to limit large single-borrower exposures**, "
-        f"not as the most profitable policy (`XGB-Cutoff` is an ineligible benchmark that approves more applicants and earns higher backtested actual savings on both 2017 Mature OOT and Full OOT).\n\n"
+        f"not as the most profitable policy.{period_note}\n\n"
         f"**Why an ECL cap exists:** With lifetime margin proportional to loan size (assumed **{base_m}%** on repaid principal; no interest rate/term in data), "
-        f"the profit-optimal rule is a pure PD cutoff `margin / (margin + LGD) = 25%`. The ECL dollar cap acts as a **single-borrower exposure limit**, not a profit optimizer. "
-        f"`REVIEW` incurs `$50/case` with **no modelled loss-reduction benefit** (`review_recovery_eff = 0`)."
+        f"the profit-optimal rule is a pure PD cutoff `margin / (margin + LGD) = {opt_pd_pct:.1f}%`. The ECL dollar cap acts as a **single-borrower exposure limit**, not a profit optimizer. "
+        f"`REVIEW` incurs `${int(round(thresh_t4['review_cost'])) if thresh_t4 else 50}/case` with **no modelled loss-reduction benefit** (`review_recovery_eff = 0`). "
+        f"Historical backtests do not include the live API/dashboard model-scope checks."
     )
 
-    pol_mat_df = load_csv("05_policy_mature_vs_full.csv")
     if pol_mat_df is not None:
         st.subheader("Policy Comparison & Break-Even Margins: Mature OOT (≤ Dec 2017, Main) vs. Full OOT")
         st.dataframe(pol_mat_df, width="stretch", hide_index=True)
@@ -424,11 +473,16 @@ with tabs[3]:
         st.subheader("Detailed 7-Policy Breakdown (Full OOT Test)")
         st.dataframe(pol_df, width="stretch", hide_index=True)
 
-    show_img("05_policy_comparison.png", caption="OOT Policy Savings, Approved Bad Rate, and Margin Sensitivity Curves")
+    show_img("05_policy_comparison.png", caption="Full OOT Policy Savings, Approved Bad Rate, and Margin Sensitivity Curves")
+
+    sens_mat_df = load_csv("05_margin_sensitivity_mature.csv")
+    if sens_mat_df is not None:
+        st.subheader("Lifetime Margin Sensitivity (10%–35%) & Break-Even Margin — 2017 Mature OOT (Main View)")
+        st.dataframe(sens_mat_df, width="stretch", hide_index=True)
 
     sens_df = load_csv("05_margin_sensitivity.csv")
     if sens_df is not None:
-        st.subheader("Lifetime Margin Sensitivity (10%–35%) & Break-Even Margin")
+        st.subheader("Lifetime Margin Sensitivity (10%–35%) & Break-Even Margin — Full OOT (2017–2018)")
         st.dataframe(sens_df, width="stretch", hide_index=True)
 
     lgd_sens_df = load_csv("05_lgd_sensitivity.csv")
@@ -448,13 +502,22 @@ with tabs[4]:
     st.header("Production-Style Monitoring (PSI / CSI) & SHAP Explainability")
 
     mat_df = load_csv("06_oot_maturity_comparison.csv")
+    monthly_df = load_csv("06_monthly_monitoring.csv")
+    split_t5_df = load_csv("01_split_summary.csv")
     if mat_df is not None:
         st.subheader("Mature OOT (≤ Dec 2017, Main View) vs. Full OOT Period")
+        mat_xgb_ece = float(
+            mat_df[mat_df["oot_view"].str.contains("Mature") & mat_df["model"].str.contains("XGBoost")]["ece"].iloc[0]
+        )
+        dec18_txt = "~1.0%"
+        if monthly_df is not None and (monthly_df["period"] == "2018-12").any():
+            dec18_row = monthly_df[monthly_df["period"] == "2018-12"].iloc[0]
+            dec18_txt = f"{dec18_row['actual_dr_pct']:.2f}% (vs {dec18_row['mean_pred_pd_pct']:.1f}% predicted PD)"
         st.caption(
-            "Because the Zenodo extract contains only finished loans, 2018 originations are heavily skewed toward early prepayments "
-            "(right-censoring: observed default drops to ~1.0% by Dec 2018 while predicted PD stays ~20%). "
-            "Calibration is strong on finished 2017 loans (XGB ECE = 0.0050), but Validation and 2017 may share the same finished-loans bias, "
-            "so true population calibration cannot be confirmed without active-loan snapshots."
+            f"Because the Zenodo extract contains only finished loans, 2018 originations are heavily skewed toward early prepayments "
+            f"(right-censoring: observed default drops to {dec18_txt} by Dec 2018). "
+            f"Calibration is strong on finished 2017 loans (XGB ECE = {mat_xgb_ece:.4f}), but Validation and 2017 may share the same finished-loans bias, "
+            f"so true population calibration cannot be confirmed without active-loan snapshots."
         )
         st.dataframe(mat_df, width="stretch", hide_index=True)
 
@@ -489,10 +552,28 @@ with tabs[4]:
     alert_split_df = load_csv("06_alert_by_split.csv")
     if alert_split_df is not None:
         st.subheader("Monitoring Alerts by Period & Severity (Train 2007–2011 vs 2012+ and OOT)")
+        as_map = alert_split_df.set_index("period_group")
+        tr_tot = as_map.loc["Train (Total)"]
+        tr_early = as_map.loc["Train (2007-2011)"]
+        tr_late = as_map.loc["Train (2012-2016)"]
+        oot_17 = as_map.loc["OOT Test (2017 Mature)"]
+        oot_18 = as_map.loc["OOT Test (2018 Immature)"]
+        gap_txt = "4–10 pp"
+        if monthly_df is not None:
+            sub_m = monthly_df[(monthly_df["period"] >= "2012-01") & (monthly_df["period"] <= "2016-03")]
+            if len(sub_m) > 0:
+                gap_txt = f"{sub_m['calib_gap_pp'].min():.1f}–{sub_m['calib_gap_pp'].max():.1f} pp across all {len(sub_m)} months"
+        tr_dr_txt, val_dr_txt = "18.69%", "24.85%"
+        if split_t5_df is not None:
+            tr_dr_txt = f"{split_t5_df[split_t5_df['split'].str.startswith('Train')]['default_rate_pct'].iloc[0]:.2f}%"
+            val_dr_txt = f"{split_t5_df[split_t5_df['split'].str.startswith('Validation')]['default_rate_pct'].iloc[0]:.2f}%"
         st.caption(
-            "Train alerts (213 total): 150 (52 RED, 98 AMBER) come from 2007–2011, and 63 (0 RED, 63 AMBER) from 2012–2016 "
-            "(all 51 months from 2012-01 to 2016-03 show a 4–10 pp calibration gap because calibration used Validation at 24.85% DR vs Train at 18.69%). "
-            "All 24 OOT alerts (3 RED, 21 AMBER) occur in immature 2018 cohorts (0 alerts in 2017)."
+            f"Train alerts ({int(tr_tot['total_alerts'])} total): "
+            f"{int(tr_early['total_alerts'])} ({int(tr_early['red_alerts'])} RED, {int(tr_early['amber_alerts'])} AMBER) come from 2007–2011, "
+            f"and {int(tr_late['total_alerts'])} ({int(tr_late['red_alerts'])} RED, {int(tr_late['amber_alerts'])} AMBER) from 2012–2016 "
+            f"(calibration gap {gap_txt} from 2012-01 to 2016-03 because calibration used Validation at {val_dr_txt} DR vs Train at {tr_dr_txt}). "
+            f"OOT alerts ({int(oot_18['total_alerts'])} total: {int(oot_18['red_alerts'])} RED, {int(oot_18['amber_alerts'])} AMBER) "
+            f"occur in immature 2018 cohorts ({int(oot_17['total_alerts'])} alerts in 2017)."
         )
         st.dataframe(alert_split_df, width="stretch", hide_index=True)
 
@@ -509,10 +590,17 @@ with tabs[4]:
 
     st.markdown("---")
     st.subheader("Decision-Aligned Explainability: XGBoost TreeSHAP & Adverse-Action Reason Codes")
+    state_audit_df = load_csv("07_pre_removal_addr_state_audit.csv")
+    state_pct_txt = (
+        f"{float(state_audit_df['addr_state_in_raw_top3_pct'].iloc[0]):.1f}%"
+        if state_audit_df is not None and len(state_audit_df) > 0
+        else "13.8%"
+    )
+    min_shap_cfg = float(CFG["reason_codes"].get("min_shap_log_odds", 0.05))
     st.caption(
-        "TreeSHAP explains raw XGBoost log-odds (before Isotonic calibration). Reason codes include only risk-increasing factors "
-        "(SHAP >= 0.05 log-odds, falling back to the top positive factor if needed) plus the exposure-limit reason when ECL triggers, "
-        "and return no reasons for APPROVE. `addr_state` was removed from the model on fair-lending grounds after an earlier audit found it ranked top-3 in 13.8% of adverse cases."
+        f"TreeSHAP explains raw XGBoost log-odds (before Isotonic calibration). Reason codes include only risk-increasing factors "
+        f"(SHAP >= {min_shap_cfg:.2f} log-odds, falling back to the top positive factor if needed) plus the exposure-limit reason when ECL triggers, "
+        f"and return no reasons for APPROVE. `addr_state` was removed from the model on fair-lending grounds after an earlier audit found it ranked top-3 in {state_pct_txt} of adverse cases."
     )
     e1, e2 = st.columns(2)
     with e1:

@@ -1,7 +1,7 @@
 """
 Stage 05: Expected Credit Loss (ECL = PD x EAD x LGD) & Constrained Policy Engine.
 
-Evaluates 7 underwriting policies on the untouched OOT Test split using
+Evaluates 7 underwriting policies on the OOT Test split (held out from training and tuning) using
 thresholds strictly frozen from the Validation split:
   Approve-All  : Approve All (baseline)
   LR-Cutoff    : LR Scorecard top-15% decline cutoff (benchmark)
@@ -193,7 +193,7 @@ def main() -> None:
     )
     stress_df.to_csv(reports_dir / "05_oot_stress_sample.csv", index=False)
 
-    # 4. Evaluate all 7 policies on untouched OOT Test (Mature <= Dec 2017 main view + Full OOT)
+    # 4. Evaluate all 7 policies on OOT Test held out from training and tuning (Mature <= Dec 2017 main view + Full OOT)
     rows = [
         engine.evaluate_policy(code, name, decs, y_te, pd_te, ead_te, ecl_te, actl_te)
         for (code, name), decs in tagged_oot_decisions.items()

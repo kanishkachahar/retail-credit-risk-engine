@@ -17,9 +17,11 @@ Detailed technical documentation and full audit tables supporting the [Retail Cr
 | Split | Date Range (`issue_d`) | Rows (`N`) | Defaults | Default Rate | Role |
 |---|---|---:|---:|---:|---|
 | **Train (70%)** | `2007-06` to `2016-04` | 943,376 | 176,347 | 18.69% | WOE binning, model training, medians/vocabularies |
-| **Validation (15%)** | `2016-04` to `2017-02` | 202,152 | 50,228 | 24.85% | Early stopping, Isotonic calibration, policy thresholds |
-| **OOT Test (15%)** | `2017-02` to `2018-12` | 202,153 | 42,674 | 21.11% | Untouched out-of-time evaluation |
-| *— Mature OOT (Main View)* | *`2017-02` to `2017-12`* | *145,993* | *33,827* | *23.17%* | *Excludes immature 2018 right-censored loans* |
+| **Validation (15%)** | `2016-04` to `2017-02` | 202,152 | 50,228 | 24.85% | Early stopping, Isotonic calibration, thresholds, policy selection |
+| **OOT Test (15%)** | `2017-02` to `2018-12` | 202,153 | 42,674 | 21.11% | Held out from training and tuning |
+| *— Mature OOT (Main View)* | *`2017-02` to `2017-12`* | *145,993* | *33,828* | *23.17%* | *Excludes immature 2018 right-censored loans* |
+
+- **Split Granularity & Validation Reuse:** Rows are sorted chronologically by month (`issue_d`), so boundary months (`2016-04` and `2017-02`) appear in two adjacent splits. Validation (`2016-04` to `2017-02`) is reused for XGBoost early stopping, Isotonic calibration, threshold fitting, and operational tier selection.
 
 ---
 
@@ -85,6 +87,7 @@ Because this dataset contains **only finished loans** (`Fully Paid` or `Charged 
 - **Assumptions (`config.yaml`):** `LGD = 60%`, `assumed_lifetime_margin = 20%` on repaid principal (dataset has no `int_rate` or `term`), `review_cost = $50/case`, and `review_recovery_eff = 0.0` (**`REVIEW` has no modelled loss-reduction benefit**). Expected cost uses `(1 - PD) × loan × margin`; backtested cost uses actual default outcomes.
 - **Economic Framing:** With margin proportional to loan size, loan amount cancels out so the profit-optimal rule is a **pure PD cutoff** `margin / (margin + LGD) = 25.00%` (`Unconstrained`). `Balanced` was selected on Validation only among the three operational tiers (`Growth`, `Balanced`, `Conservative`) with a `>= 70%` approval floor as a **choice to limit large exposures**, not as the most profitable policy.
 - **Period Dependence:** Which policy achieves higher actual savings depends on the evaluation period. At 20% assumed margin, **`Balanced` leads `XGB-Cutoff` on 2017 Mature OOT (`$62.8M vs. $60.0M`)**, whereas **`XGB-Cutoff` leads `Balanced` on Full OOT (`$68.6M vs. $66.3M`)** because immature 2018 originations have artificially low observed defaults (which rewards higher approval volume ex-post).
+- **Live Model-Scope Checks (Not in Backtests):** The live FastAPI `/score` service and Streamlit dashboard share a scope-check layer (`src/expected_loss.py`: `FICO < 660`, `income < $10,000`, `loan < $500` or `> $40,000`, or non-finite values rejected with HTTP `422 "outside model scope"`; `loan > 0.6 × income` escalates `APPROVE → REVIEW` with `trigger = "SCOPE"` while leaving `REVIEW` and `DECLINE` unchanged). Historical OOT backtests below do **not** apply these live scope checks: across Full OOT, **`982`** loans exceed `0.6 × income` and **`173`** of them (approved by `Balanced`) would move to `REVIEW`; for 2017 Mature OOT, **`38`** of **`201`** loans exceeding `0.6 × income` would move to `REVIEW`.
 
 ### Policy Comparison: Mature OOT (≤ Dec 2017) vs. Full OOT (`reports/05_policy_mature_vs_full.csv`, 20% Margin)
 

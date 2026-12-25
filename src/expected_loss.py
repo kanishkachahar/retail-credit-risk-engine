@@ -11,9 +11,77 @@ Supports:
 - Ex-ante expected vs. ex-post backtested cost/savings accounting with margin sensitivity & break-even analysis
 """
 
-from typing import Dict, Tuple
+import math
+from typing import Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
+
+
+def validate_application_scope(
+    fico_n: float,
+    revenue: float,
+    loan_amnt: float,
+    scope_cfg: dict,
+) -> Optional[str]:
+    """
+    Shared model-scope check used by both the FastAPI microservice and Streamlit dashboard.
+    Rejects non-finite values (NaN / Inf) and values outside supported training bounds,
+    returning an error string containing 'outside model scope', or None if valid.
+    """
+    min_fico = float(scope_cfg.get("min_fico", 660.0))
+    max_fico = float(scope_cfg.get("max_fico", 850.0))
+    min_rev = float(scope_cfg.get("min_revenue", 10_000.0))
+    min_loan = float(scope_cfg.get("min_loan_amnt", 500.0))
+    max_loan = float(scope_cfg.get("max_loan_amnt", 40_000.0))
+
+    issues = []
+    if not math.isfinite(fico_n):
+        issues.append("fico_n must be a finite number")
+    elif fico_n < min_fico or fico_n > max_fico:
+        issues.append(f"fico_n={fico_n:g} (supported {min_fico:g}–{max_fico:g})")
+
+    if not math.isfinite(revenue):
+        issues.append("revenue must be a finite number")
+    elif revenue < min_rev:
+        issues.append(f"revenue=${revenue:,.0f} (minimum ${min_rev:,.0f})")
+
+    if not math.isfinite(loan_amnt):
+        issues.append("loan_amnt must be a finite number")
+    elif loan_amnt < min_loan or loan_amnt > max_loan:
+        issues.append(f"loan_amnt=${loan_amnt:,.0f} (supported ${min_loan:,.0f}–${max_loan:,.0f})")
+
+    if issues:
+        return "Application is outside model scope: " + "; ".join(issues)
+    return None
+
+
+def apply_scope_override(
+    decision: str,
+    trigger: str,
+    loan_amnt: float,
+    revenue: float,
+    scope_cfg: dict,
+) -> Tuple[str, str, Optional[Dict[str, object]]]:
+    """
+    Shared affordability scope guardrail used by both the FastAPI microservice and dashboard.
+    When loan_amnt > max_auto_approve_loan_to_income * revenue (default 0.60):
+      - Converts APPROVE -> REVIEW with trigger='SCOPE' and a clear reason dict.
+      - Leaves REVIEW and DECLINE unchanged.
+    """
+    max_lti = float(scope_cfg.get("max_auto_approve_loan_to_income", 0.60))
+    if decision == "APPROVE" and revenue > 0 and (float(loan_amnt) / float(revenue)) > max_lti:
+        reason = {
+            "feature": str(scope_cfg.get("scope_reason_code", "model_scope_loan_to_income")),
+            "shap_log_odds": None,
+            "label": str(
+                scope_cfg.get(
+                    "scope_reason_label",
+                    f"Requested loan exceeds {int(round(max_lti * 100))}% of stated annual income (manual review required)",
+                )
+            ),
+        }
+        return "REVIEW", "SCOPE", reason
+    return decision, trigger, None
 
 
 RISK_BAND_BINS = [0.0, 0.10, 0.15, 0.25, 0.35, 1.01]

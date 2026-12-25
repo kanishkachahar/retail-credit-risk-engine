@@ -230,12 +230,47 @@ def plot_savings_by_margin(sens_df: pd.DataFrame, reports_dir: Path) -> None:
     print(f"Saved {out_png}")
 
 
+def plot_shap_bar(reports_dir: Path) -> None:
+    """Redraw standalone global TreeSHAP bar chart from saved 07_shap_global_importance.csv."""
+    df = pd.read_csv(reports_dir / "07_shap_global_importance.csv").sort_values("mean_abs_shap", ascending=True)
+
+    plt.style.use("seaborn-v0_8-whitegrid")
+    fig, ax = plt.subplots(figsize=(9.5, 5.2))
+    bars = ax.barh(df["feature"], df["mean_abs_shap"], color="#E05A47", height=0.62, edgecolor="white", linewidth=0.8)
+    for bar, val in zip(bars, df["mean_abs_shap"]):
+        ax.text(
+            float(val) + 0.005,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{float(val):.3f}",
+            va="center",
+            fontsize=10.5,
+            fontweight="bold",
+            color="#222222",
+        )
+    ax.set_xlim(0, float(df["mean_abs_shap"].max()) * 1.15)
+    ax.set_xlabel("Mean |SHAP Value| (Raw XGBoost Log-Odds Impact)", fontsize=11, fontweight="bold")
+    ax.set_title(
+        "Global Feature Importance via TreeSHAP (Raw XGBoost Log-Odds)\n"
+        "Stratified Sample of 5,000 Full OOT Loans (2,500 Defaults, 2,500 Repaid)",
+        fontsize=12.0,
+        fontweight="bold",
+        pad=12,
+    )
+    ax.tick_params(axis="both", labelsize=10.5)
+    plt.tight_layout()
+    out_png = reports_dir / "07_shap_bar.png"
+    plt.savefig(out_png, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved {out_png}")
+
+
 def main() -> None:
     cfg = load_config()
     reports_dir = resolve_path(cfg["paths"]["reports_dir"])
     sens_df = compute_mature_margin_sensitivity(cfg)
     plot_score_bands(reports_dir)
     plot_savings_by_margin(sens_df, reports_dir)
+    plot_shap_bar(reports_dir)
 
 
 if __name__ == "__main__":

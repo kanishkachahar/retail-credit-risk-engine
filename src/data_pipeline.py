@@ -140,8 +140,9 @@ def chronological_oot_split(
     config: dict,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Perform a strict chronological Out-of-Time (OOT) 70/15/15 split sorted by issue_d.
-    Guarantees zero temporal overlap or index leakage between Train, Val, and OOT Test.
+    Perform a chronological Out-of-Time (OOT) 70/15/15 split sorted by month (issue_d).
+    Because Lending Club origination dates have monthly granularity, boundary months
+    (2016-04 and 2017-02) appear in two adjacent splits.
     """
     date_col = config["data"]["date_column"]
     split_cfg = config["split"]
@@ -176,7 +177,7 @@ def split_summary_table(
     for name, part, purpose in [
         ("Train (70%)", df_train, "WOE binning, model training, feature statistics"),
         ("Validation (15%)", df_val, "Early stopping, probability calibration, policy thresholds"),
-        ("OOT Test (15%)", df_test, "Final untouched out-of-time evaluation & backtesting"),
+        ("OOT Test (15%)", df_test, "Final out-of-time evaluation held out from training and tuning"),
     ]:
         dates = pd.to_datetime(part[date_col], errors="coerce").dropna()
         d_range = (
