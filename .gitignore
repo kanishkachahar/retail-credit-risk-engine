@@ -1,0 +1,21 @@
+# Virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Raw & processed datasets (download via scripts/download_data.py or Zenodo)
+data/raw/*.csv
+data/processed/*.csv
+data/processed/*.parquet
+
+# Large binary models (optional: uncomment if not committing pkl files)
+# models/*.pkl
+
+# IDE & OS
+.DS_Store
+.ipynb_checkpoints/
+.vscode/
+.idea/

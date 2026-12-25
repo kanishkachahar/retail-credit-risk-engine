@@ -1,0 +1,158 @@
+# ==============================================================================
+# Credit Risk Scorecard & Loan Approval Decision System
+# Unified Configuration (Single Source of Truth)
+# ==============================================================================
+
+project:
+  name: "Retail Credit Risk & Underwriting Decision Engine"
+  repo_name: "retail-credit-risk-engine"
+  version: "1.0"
+  domain: "Consumer Banking Credit Risk"
+  author: "Kanishka Chahar"
+  github: "https://github.com/kanishkachahar/retail-credit-risk-engine"
+  currency: "USD"
+  currency_symbol: "$"
+
+paths:
+  raw_data: "data/raw/LC_loans_granting_model_dataset.csv"
+  processed_dir: "data/processed"
+  models_dir: "models"
+  reports_dir: "reports"
+
+data:
+  target_column: "Default"          # 0 = Fully Paid, 1 = Defaulted (Charged Off)
+  date_column: "issue_d"            # Loan origination date (Jun 2007 - Dec 2018)
+  dataset_url: "https://zenodo.org/records/11295916/files/LC_loans_granting_model_dataset.csv?download=1"
+
+split:
+  method: "out_of_time"             # Chronological split sorted by issue_d
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  random_state: 42
+
+leakage:
+  # Columns known only AFTER loan approval / during repayment -> MUST DROP
+  post_approval_columns:
+    - funded_amnt
+    - funded_amnt_inv
+    - installment
+    - total_pymnt
+    - total_pymnt_inv
+    - total_rec_prncp
+    - total_rec_int
+    - total_rec_late_fee
+    - recoveries
+    - collection_recovery_fee
+    - last_pymnt_d
+    - last_pymnt_amnt
+    - next_pymnt_d
+    - last_credit_pull_d
+    - out_prncp
+    - out_prncp_inv
+    - total_rev_hi_lim
+    - loan_status
+
+  # Identifier / non-predictive / unstructured text columns -> DROP
+  id_and_text_columns:
+    - id
+    - member_id
+    - url
+    - desc
+    - title
+    - zip_code
+    - emp_title
+
+  # Bank-assigned risk proxies -> EXCLUDE from main clean model (V1), test in V2 sensitivity only
+  proxy_columns:
+    - grade
+    - sub_grade
+    - int_rate
+
+features:
+  numeric:
+    - revenue
+    - dti_n
+    - loan_amnt
+    - fico_n
+    - loan_to_revenue
+    - experience_c
+  categorical:
+    - home_ownership_n
+    - emp_length
+    - purpose
+    - addr_state
+  loan_to_revenue_clip: 10.0
+
+woe:
+  min_bin_size: 0.03                # Minimum 3% share for categorical bins (rare -> OTHER)
+  min_event_rate: 0.0001            # Smoothing epsilon to prevent log(0)
+  max_bins: 10
+  missing_label: "MISSING"
+  iv_thresholds:
+    useless: 0.02                   # Drop below 0.02
+    weak: 0.10
+    medium: 0.30
+    strong: 0.50
+    suspicious: 1.00                # Flag potential target leakage
+
+scorecard:
+  # CIBIL-style 300-900 Points-to-Double-Odds (PDO) scaling
+  # Anchored near portfolio Good:Bad odds (~4:1 for ~20% default rate) so all bands are well populated
+  min_score: 300
+  max_score: 900
+  pdo: 75                           # Points to Double Good:Bad Odds
+  base_odds: 4.0                    # Good:Bad odds at base_score (approx 20% PD)
+  base_score: 650                   # Score assigned at base_odds
+  approve_threshold: 675
+  review_threshold: 600
+  # Score < 600 => DECLINE
+  calibration_method: "isotonic"
+
+xgboost:
+  n_estimators: 500
+  max_depth: 4
+  learning_rate: 0.05
+  subsample: 0.80
+  colsample_bytree: 0.80
+  min_child_weight: 20
+  reg_lambda: 2.0
+  early_stopping_rounds: 30
+  random_state: 42
+  calibration_method: "isotonic"    # Isotonic vs Sigmoid compared on Validation
+
+expected_loss:
+  lgd: 0.60                         # Loss Given Default (40% assumed recovery)
+  review_cost: 50.0                 # Manual underwriting review cost per application ($)
+  review_recovery_eff: 0.70         # Share of default loss mitigated by manual review
+  decline_opp_cost: 100.0           # Opportunity cost per falsely declined good borrower ($)
+  policies:
+    Growth: {approve_pct: 0.85, review_pct: 0.05, decline_pct: 0.10}
+    Balanced: {approve_pct: 0.80, review_pct: 0.05, decline_pct: 0.15}
+    Conservative: {approve_pct: 0.75, review_pct: 0.10, decline_pct: 0.15}
+  recommended_policy: "Balanced"
+
+monitoring:
+  psi_amber: 0.10
+  psi_red: 0.25
+  csi_amber: 0.10
+  csi_red: 0.25
+  min_defaults_monthly: 10
+  ks_drop_rel: 0.20                 # Alert if monthly KS drops >= 20% vs validation baseline
+  auc_drop_abs: 0.03                # Alert if monthly AUC drops >= 0.03 vs validation baseline
+  calib_gap_abs: 0.03               # Alert if |Mean PD - Actual DR| >= 3 pp
+  policy_shift_abs: 0.05            # Alert if monthly approval rate shifts >= 5 pp vs validation
+
+reason_codes:
+  top_n: 3
+  feature_labels:
+    fico_n: "Credit bureau score (FICO) indicates elevated credit risk"
+    loan_to_revenue: "Requested loan amount is high relative to stated annual income"
+    dti_n: "Debt-to-income ratio indicates elevated existing debt obligations"
+    loan_amnt: "Requested loan principal carries higher loss exposure"
+    revenue: "Stated annual income is low relative to loan obligations"
+    home_ownership_n: "Housing tenure profile is associated with higher historical default risk"
+    experience_c: "Credit / employment history length indicates elevated risk"
+    emp_length: "Employment tenure is associated with higher default risk"
+    purpose: "Stated loan purpose carries elevated historical default risk"
+    addr_state: "Geographic risk cohort exhibits elevated historical default rate"
