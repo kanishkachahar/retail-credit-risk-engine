@@ -30,7 +30,7 @@ from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
 from src.expected_loss import ExpectedLossEngine
-from src.explainability import AdverseActionExplainer
+from src.explainability import AdverseActionExplainer, XGBoostReasonCodeExplainer
 from src.scorecard import CreditScorecard
 
 CFG = load_config()
@@ -122,6 +122,11 @@ def load_artifacts():
         artifacts["binner"] = WOEBinner.load(MODELS / "woe_binner.pkl")
         artifacts["scorecard"] = CreditScorecard.load(MODELS / "logistic_scorecard.pkl")
         artifacts["xgb_bundle"] = joblib.load(MODELS / "xgboost_challenger_calibrated.pkl")
+        artifacts["xgb_explainer"] = XGBoostReasonCodeExplainer(
+            artifacts["xgb_bundle"]["xgb_model"],
+            artifacts["xgb_bundle"]["feature_names"],
+            CFG["reason_codes"],
+        )
     except Exception as exc:
         artifacts["error"] = str(exc)
     return artifacts
@@ -238,7 +243,11 @@ with tabs[1]:
         if swap_df is not None:
             st.dataframe(swap_df, width="stretch", hide_index=True)
 
-    with st.expander("View Auditable Scorecard Points Table (Bin-Level Points)"):
+    with st.expander("View Scorecard-Only Points Table (Explains LR Scorecard 300–900 Only — Not the XGBoost + ECL Decision)"):
+        st.caption(
+            "This bin-level additive points table explains the 300–900 Logistic Regression Scorecard only. "
+            "Underwriting decisions (APPROVE / REVIEW / DECLINE) use calibrated XGBoost PD + ECL and are explained via TreeSHAP."
+        )
         pts_df = load_csv("03_scorecard_points_table.csv")
         if pts_df is not None:
             st.dataframe(pts_df, width="stretch", hide_index=True)
@@ -311,7 +320,9 @@ with tabs[2]:
         cal_lr_pd = float(sc.predict_proba(X_woe, calibrated=True)[0])
         credit_score = int(sc.predict_score(X_woe)[0])
         ecl_val = cal_xgb_pd * loan_amnt * lgd
-        decision = str(ExpectedLossEngine.apply_tier_policy([cal_xgb_pd], [ecl_val], tier_cfg)[0])
+        decs, trigs = ExpectedLossEngine.diagnose_policy_trigger([cal_xgb_pd], [ecl_val], tier_cfg)
+        decision = str(decs[0])
+        trigger = str(trigs[0])
 
         st.markdown("---")
         m1, m2, m3, m4, m5 = st.columns(5)
@@ -320,7 +331,7 @@ with tabs[2]:
         m3.metric("Calibrated LR PD", f"{cal_lr_pd*100:.2f}%")
         m4.metric("Expected Credit Loss", f"${ecl_val:,.2f}", f"LGD {lgd:.0%}")
         with m5:
-            st.markdown(f"**{selected_tier} Policy Decision**")
+            st.markdown(f"**{selected_tier} Policy Decision** *(Trigger: `{trigger}`)*")
             st.markdown(decision_badge(decision), unsafe_allow_html=True)
             st.caption(
                 f"ECL: Rev ≥ ${tier_rev:,.0f} | Dec ≥ ${tier_dec:,.0f} · "
@@ -329,15 +340,27 @@ with tabs[2]:
 
         r_col, s_col = st.columns(2)
         with r_col:
-            st.subheader("Scorecard Risk Drivers (WOE Contributions)")
-            explainer = AdverseActionExplainer(sc, CFG["reason_codes"])
-            exp = explainer.explain_single(X_woe.iloc[0], credit_score, decision)
-            exp_df = pd.DataFrame(exp["all_contributions"])
-            st.dataframe(
-                exp_df[["feature", "woe", "score_points_impact", "label"]],
-                width="stretch",
-                hide_index=True,
+            st.subheader("Decision-Aligned Adverse-Action Reasons (XGBoost TreeSHAP + ECL)")
+            st.caption(
+                "SHAP values explain raw XGBoost log-odds (before Isotonic calibration). "
+                "Only risk-increasing factors are shown; `addr_state` is excluded from customer reasons."
             )
+            xgb_exp = art["xgb_explainer"].explain_single(X_xgb, decision, trigger)
+            if decision == "APPROVE":
+                st.success("Application Approved — no adverse-action reason codes apply.")
+            elif len(xgb_exp["reasons"]) > 0:
+                st.dataframe(pd.DataFrame(xgb_exp["reasons"]), width="stretch", hide_index=True)
+            else:
+                st.info("No positive customer-facing risk drivers exceeded zero.")
+
+            with st.expander("Scorecard-Only Explanation (LR 300–900 WOE Points — Not Used for Decision)"):
+                lr_explainer = AdverseActionExplainer(sc, CFG["reason_codes"])
+                lr_exp = lr_explainer.explain_single(X_woe.iloc[0], credit_score, decision)
+                st.dataframe(
+                    pd.DataFrame(lr_exp["all_contributions"])[["feature", "woe", "score_points_impact", "label"]],
+                    width="stretch",
+                    hide_index=True,
+                )
 
         with s_col:
             st.subheader("2D Policy Sensitivity Across Loan Amounts")
@@ -392,9 +415,14 @@ with tabs[3]:
         f"`REVIEW` incurs `$50/case` with **no modelled loss-reduction benefit** (`review_recovery_eff = 0`)."
     )
 
+    pol_mat_df = load_csv("05_policy_mature_vs_full.csv")
+    if pol_mat_df is not None:
+        st.subheader("Policy Comparison & Break-Even Margins: Mature OOT (≤ Dec 2017, Main) vs. Full OOT")
+        st.dataframe(pol_mat_df, width="stretch", hide_index=True)
+
     pol_df = load_csv("05_policy_comparison.csv")
     if pol_df is not None:
-        st.subheader("7-Policy Comparison Table (OOT Test)")
+        st.subheader("Detailed 7-Policy Breakdown (Full OOT Test)")
         st.dataframe(pol_df, width="stretch", hide_index=True)
 
     show_img("05_policy_comparison.png", caption="OOT Policy Savings, Approved Bad Rate, and Margin Sensitivity Curves")
@@ -403,6 +431,11 @@ with tabs[3]:
     if sens_df is not None:
         st.subheader("Lifetime Margin Sensitivity (10%–35%) & Break-Even Margin")
         st.dataframe(sens_df, width="stretch", hide_index=True)
+
+    lgd_sens_df = load_csv("05_lgd_sensitivity.csv")
+    if lgd_sens_df is not None:
+        st.subheader("LGD Sensitivity — Profit-Optimal Pure PD Cutoff: margin / (margin + LGD)")
+        st.dataframe(lgd_sens_df, width="stretch", hide_index=True)
 
     band_df = load_csv("05_risk_band_summary.csv")
     if band_df is not None:
@@ -414,6 +447,17 @@ with tabs[3]:
 # ═══════════════════════════════════════════════════════════════════════════
 with tabs[4]:
     st.header("Production-Style Monitoring (PSI / CSI) & SHAP Explainability")
+
+    mat_df = load_csv("06_oot_maturity_comparison.csv")
+    if mat_df is not None:
+        st.subheader("Mature OOT (≤ Dec 2017, Main View) vs. Full OOT Period")
+        st.caption(
+            "Because the Zenodo extract contains only finished loans, 2018 originations are heavily skewed toward early prepayments "
+            "(right-censoring: observed default drops to ~1.0% by Dec 2018 while predicted PD stays ~20%). "
+            "Calibration is strong on finished 2017 loans (XGB ECE = 0.0050), but Validation and 2017 may share the same finished-loans bias, "
+            "so true population calibration cannot be confirmed without active-loan snapshots."
+        )
+        st.dataframe(mat_df, width="stretch", hide_index=True)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -443,6 +487,16 @@ with tabs[4]:
         show_img("06_policy_decision_mix.png", caption=f"Monthly {REC_POLICY} Policy Decision Mix (Frozen Thresholds)")
     show_img("06_monthly_calibration.png", caption="Monthly Calibration Tracking (Mean Calibrated PD vs Observed Default Rate)")
 
+    alert_split_df = load_csv("06_alert_by_split.csv")
+    if alert_split_df is not None:
+        st.subheader("Monitoring Alerts by Period & Severity (Train 2007–2011 vs 2012+ and OOT)")
+        st.caption(
+            "Train alerts (213 total): 150 (52 RED, 98 AMBER) come from 2007–2011, and 63 (0 RED, 63 AMBER) from 2012–2016 "
+            "(all 51 months from 2012-01 to 2016-03 show a 4–10 pp calibration gap because calibration used Validation at 24.85% DR vs Train at 18.69%). "
+            "All 24 OOT alerts (3 RED, 21 AMBER) occur in immature 2018 cohorts (0 alerts in 2017)."
+        )
+        st.dataframe(alert_split_df, width="stretch", hide_index=True)
+
     alerts_df = load_csv("06_alert_summary.csv")
     if alerts_df is not None and len(alerts_df) > 0:
         st.subheader("Monitoring Alert Log")
@@ -455,12 +509,16 @@ with tabs[4]:
         )
 
     st.markdown("---")
-    st.subheader("Explainability: XGBoost SHAP & Adverse-Action Reason Codes")
+    st.subheader("Decision-Aligned Explainability: XGBoost TreeSHAP & Adverse-Action Reason Codes")
+    st.caption(
+        "TreeSHAP explains raw XGBoost log-odds (before Isotonic calibration). Customer-facing reason codes include only risk-increasing factors "
+        "(SHAP > 0) plus the exposure-limit reason when ECL triggers, return no reasons for APPROVE, and exclude `addr_state`."
+    )
     e1, e2 = st.columns(2)
     with e1:
-        show_img("07_shap_summary.png", caption="TreeSHAP Beeswarm Summary (OOT Stratified Sample)")
+        show_img("07_shap_summary.png", caption="TreeSHAP Beeswarm Summary (Raw Log-Odds, OOT Stratified Sample)")
     with e2:
-        show_img("07_shap_bar.png", caption="Global Mean |SHAP| Feature Importance")
+        show_img("07_shap_bar.png", caption="Global Mean |SHAP| Feature Importance (Raw Log-Odds)")
 
     d1, d2 = st.columns(2)
     with d1:
@@ -470,9 +528,14 @@ with tabs[4]:
         show_img("07_shap_dependence_loan_to_revenue.png", caption="SHAP Dependence: Loan-to-Revenue Ratio")
         show_img("07_shap_dependence_loan_amnt.png", caption="SHAP Dependence: Loan Amount")
 
+    state_audit = load_csv("07_internal_fair_lending_state_audit.csv")
+    if state_audit is not None:
+        st.subheader("Internal Fair-Lending Audit (`addr_state` Never Shown to Applicants)")
+        st.dataframe(state_audit, width="stretch", hide_index=True)
+
     sample_df = load_csv("07_sample_explanations.csv")
     if sample_df is not None:
-        st.subheader("Sample Applicant Decision & Reason-Code Walkthrough")
+        st.subheader("Sample Applicant Decision & Reason-Code Walkthrough (PD-Only, ECL-Only, Both, Review, Approve)")
         st.dataframe(sample_df, width="stretch", hide_index=True)
 
 # ═══════════════════════════════════════════════════════════════════════════

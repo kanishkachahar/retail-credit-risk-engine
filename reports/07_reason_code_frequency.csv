@@ -1,7 +1,10 @@
 feature,count,share_pct,label
-loan_to_revenue,34323,23.17,Requested loan amount is high relative to stated annual income
-loan_amnt,32118,21.68,Requested loan principal carries higher loss exposure
-fico_n,30358,20.49,Credit bureau score (FICO) indicates elevated credit risk
-dti_n,24898,16.81,Debt-to-income ratio indicates elevated existing debt obligations
-home_ownership_n,20983,14.16,Housing tenure profile is associated with higher historical default risk
-revenue,5466,3.69,Stated annual income is low relative to loan obligations
+ecl_exposure_limit,37464,25.38,Loan size / expected credit loss exceeds exposure limit
+loan_to_revenue,30973,20.98,Requested loan amount is high relative to stated annual income
+fico_n,25993,17.61,Credit bureau score (FICO) indicates elevated credit risk
+dti_n,19524,13.23,Debt-to-income ratio indicates elevated existing debt obligations
+purpose,11710,7.93,Stated loan purpose carries elevated historical default risk
+home_ownership_n,10940,7.41,Housing tenure profile is associated with higher historical default risk
+emp_length,4616,3.13,Employment tenure is associated with higher default risk
+revenue,4353,2.95,Stated annual income is low relative to loan obligations
+loan_amnt,2035,1.38,Requested loan principal carries higher loss exposure

@@ -33,7 +33,7 @@ from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
 from src.expected_loss import ExpectedLossEngine
-from src.explainability import AdverseActionExplainer
+from src.explainability import XGBoostReasonCodeExplainer
 from src.scorecard import CreditScorecard
 
 CFG = load_config()
@@ -64,7 +64,10 @@ class LoanApplication(BaseModel):
 
 class ReasonCodeItem(BaseModel):
     feature: str
-    score_points_impact: float
+    shap_log_odds: Optional[float] = Field(
+        default=None,
+        description="Raw XGBoost log-odds TreeSHAP contribution (before Isotonic calibration); null for ECL exposure rule",
+    )
     label: str
 
 
@@ -80,7 +83,9 @@ class ScoreResponse(BaseModel):
     pd_review_threshold: float
     pd_decline_threshold: float
     decision: Literal["APPROVE", "REVIEW", "DECLINE"]
+    decision_trigger: Literal["NONE", "PD", "ECL", "BOTH"]
     top_reason_codes: List[ReasonCodeItem]
+    explanation_note: str
 
 
 @lru_cache(maxsize=1)
@@ -93,7 +98,11 @@ def load_scoring_bundle() -> Dict[str, object]:
     binner = WOEBinner.load(MODELS_DIR / "woe_binner.pkl")
     scorecard = CreditScorecard.load(MODELS_DIR / "logistic_scorecard.pkl")
     xgb_bundle = joblib.load(MODELS_DIR / "xgboost_challenger_calibrated.pkl")
-    explainer = AdverseActionExplainer(scorecard, CFG["reason_codes"])
+    xgb_explainer = XGBoostReasonCodeExplainer(
+        xgb_bundle["xgb_model"],
+        xgb_bundle["feature_names"],
+        CFG["reason_codes"],
+    )
 
     return {
         "prep": prep,
@@ -101,7 +110,7 @@ def load_scoring_bundle() -> Dict[str, object]:
         "scorecard": scorecard,
         "xgb_model": xgb_bundle["xgb_model"],
         "calibrator": xgb_bundle["calibrator"],
-        "explainer": explainer,
+        "xgb_explainer": xgb_explainer,
         "thresholds": thresholds,
     }
 
@@ -132,7 +141,7 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
     scorecard: CreditScorecard = bundle["scorecard"]
     xgb_model = bundle["xgb_model"]
     calibrator = bundle["calibrator"]
-    explainer: AdverseActionExplainer = bundle["explainer"]
+    xgb_explainer: XGBoostReasonCodeExplainer = bundle["xgb_explainer"]
     thresholds = bundle["thresholds"]
 
     row = {
@@ -167,16 +176,19 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
     dec_t = float(tier_cfg["decline_threshold"])
     pd_rev_t = float(tier_cfg["pd_review_threshold"])
     pd_dec_t = float(tier_cfg["pd_decline_threshold"])
-    decision = str(ExpectedLossEngine.apply_tier_policy([cal_xgb_pd], [ecl_usd], tier_cfg)[0])
 
-    exp = explainer.explain_single(X_woe.iloc[0], credit_score, decision)
+    decs, trigs = ExpectedLossEngine.diagnose_policy_trigger([cal_xgb_pd], [ecl_usd], tier_cfg)
+    decision = str(decs[0])
+    trigger = str(trigs[0])
+
+    exp = xgb_explainer.explain_single(X_xgb, decision, trigger)
     reasons = [
         ReasonCodeItem(
             feature=r["feature"],
-            score_points_impact=float(r["score_points_impact"]),
+            shap_log_odds=r["shap_log_odds"],
             label=r["label"],
         )
-        for r in exp["top_reasons"]
+        for r in exp["reasons"]
     ]
 
     return ScoreResponse(
@@ -191,5 +203,10 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
         pd_review_threshold=pd_rev_t,
         pd_decline_threshold=pd_dec_t,
         decision=decision,
+        decision_trigger=trigger,
         top_reason_codes=reasons,
+        explanation_note=(
+            "PD-related reason codes use XGBoost TreeSHAP in raw log-odds space (before Isotonic calibration); "
+            "ECL triggers append the exposure-limit reason. APPROVE returns no adverse reasons; addr_state is excluded."
+        ),
     )

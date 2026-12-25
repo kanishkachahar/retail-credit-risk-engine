@@ -9,7 +9,7 @@ from src.config import load_config
 from src.data_pipeline import FeaturePreprocessor, chronological_oot_split, clean_raw_dataset
 from src.evaluation import ece_score, gini_coefficient, ks_statistic
 from src.expected_loss import ExpectedLossEngine
-from src.explainability import AdverseActionExplainer
+from src.explainability import AdverseActionExplainer, build_decision_reasons
 from src.monitoring import calculate_psi, compute_csi, psi_status
 from src.scorecard import CreditScorecard
 
@@ -208,3 +208,47 @@ def test_2d_pd_and_ecl_policy_blocks_small_high_pd_loans():
     assert decs[1] == "REVIEW"
     assert decs[2] == "DECLINE"
     assert decs[3] == "APPROVE"
+
+
+def test_lgd_sensitivity_profit_optimal_pd_cutoff():
+    tbl = ExpectedLossEngine.lgd_sensitivity_table([0.45, 0.60, 0.75, 0.90], lifetime_margin=0.20, baseline_lgd=0.60)
+    assert len(tbl) == 4
+    cutoffs = dict(zip(tbl["assumed_lgd_pct"], tbl["profit_optimal_pd_cutoff_pct"]))
+    assert cutoffs[45.0] == pytest.approx(30.77, abs=0.02)
+    assert cutoffs[60.0] == pytest.approx(25.00, abs=0.02)
+    assert cutoffs[75.0] == pytest.approx(21.05, abs=0.02)
+    assert cutoffs[90.0] == pytest.approx(18.18, abs=0.02)
+
+
+def test_decision_reason_codes_rules_and_fair_lending_guardrail():
+    """
+    FIX 4 unit tests:
+      1. APPROVE returns zero adverse reasons.
+      2. No risk-reducing factor (SHAP <= 0) is ever returned, even if fewer than 3 reasons qualify.
+      3. ECL-only trigger includes the loan size / exposure limit reason.
+      4. addr_state is NEVER returned to customers, even when it has the highest positive SHAP,
+         while internal audit records that it ranked in top-3.
+    """
+    cfg = load_config()["reason_codes"]
+    feats = ["fico_n", "dti_n", "loan_to_revenue", "loan_amnt", "addr_state_enc"]
+
+    # Case 1: APPROVE -> empty reasons
+    res_apr = build_decision_reasons(np.array([0.4, 0.2, 0.1, 0.1, 0.3]), feats, "APPROVE", "NONE", cfg)
+    assert res_apr["reasons"] == []
+
+    # Case 2: PD decline where only 1 customer-safe feature has SHAP > 0, and addr_state has highest SHAP
+    res_pd = build_decision_reasons(np.array([0.35, -0.20, -0.10, -0.05, 0.60]), feats, "DECLINE", "PD", cfg)
+    assert len(res_pd["reasons"]) == 1  # Fewer than 3 allowed; never pad with negative SHAP!
+    assert res_pd["reasons"][0]["feature"] == "fico_n"
+    assert res_pd["reasons"][0]["shap_log_odds"] > 0
+    assert all(r["feature"] != "addr_state" for r in res_pd["reasons"])
+    assert res_pd["addr_state_in_raw_top_n"] is True
+    assert res_pd["addr_state_raw_rank"] == 1
+
+    # Case 3: ECL-only decline -> must include ecl_exposure_limit and skip raw loan_amnt duplicate
+    res_ecl = build_decision_reasons(np.array([-0.30, 0.15, 0.12, 0.40, 0.05]), feats, "DECLINE", "ECL", cfg)
+    reason_feats = [r["feature"] for r in res_ecl["reasons"]]
+    assert reason_feats[0] == "ecl_exposure_limit"
+    assert "loan_amnt" not in reason_feats
+    assert "addr_state" not in reason_feats
+    assert all((r["shap_log_odds"] is None or r["shap_log_odds"] > 0) for r in res_ecl["reasons"])

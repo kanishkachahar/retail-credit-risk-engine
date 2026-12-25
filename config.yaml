@@ -128,6 +128,7 @@ expected_loss:
   # Dataset has no interest rate or term; lifetime net margin on repaid principal is an explicit assumption.
   assumed_lifetime_margin: 0.20     # Baseline assumption: 20% lifetime net margin on a repaid loan
   margin_sensitivity_grid: [0.10, 0.15, 0.20, 0.25, 0.30, 0.35]
+  lgd_sensitivity_grid: [0.45, 0.60, 0.75, 0.90]
   min_val_approve_pct: 0.70         # Business volume guardrail used on Validation to pick recommended policy
   policies:
     # 2D Underwriting Tiers: validation-quantile cutoffs for both ECL ($) and PD (%)
@@ -150,6 +151,7 @@ expected_loss:
   recommended_policy: "Balanced"
 
 monitoring:
+  mature_oot_cutoff: "2017-12-31"   # Main OOT view excludes immature 2018 originations (right-censoring)
   psi_amber: 0.10
   psi_red: 0.25
   csi_amber: 0.10
@@ -162,7 +164,12 @@ monitoring:
 
 reason_codes:
   top_n: 3
+  excluded_customer_features:
+    - addr_state                    # Fair-lending guardrail: never show state as a customer-facing reason
+  exposure_reason_code: "ecl_exposure_limit"
+  exposure_reason_label: "Loan size / expected credit loss exceeds exposure limit"
   feature_labels:
+    ecl_exposure_limit: "Loan size / expected credit loss exceeds exposure limit"
     fico_n: "Credit bureau score (FICO) indicates elevated credit risk"
     loan_to_revenue: "Requested loan amount is high relative to stated annual income"
     dti_n: "Debt-to-income ratio indicates elevated existing debt obligations"

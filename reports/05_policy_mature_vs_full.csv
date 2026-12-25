@@ -1,0 +1,8 @@
+policy_code,approve_pct_mature,approved_bad_rate_pct_mature,expected_savings_mature,actual_savings_mature,expected_breakeven_margin_pct_mature,actual_breakeven_margin_pct_mature,approve_pct_full,approved_bad_rate_pct_full,expected_savings_full,actual_savings_full,expected_breakeven_margin_pct_full,actual_breakeven_margin_pct_full
+Approve-All,100.0,23.17,0.0,0.0,,,100.0,21.11,0.0,0.0,,
+LR-Cutoff,86.25,20.26,56042079.0,53219630.0,44.51,42.92,87.08,18.5,74018678.0,57931855.0,44.48,37.96
+XGB-Cutoff,83.81,19.42,70191849.0,68053270.0,45.68,44.66,84.37,17.64,95313704.0,77365325.0,45.59,39.59
+Unconstrained,58.69,15.32,92100274.0,84589815.0,33.59,32.31,60.16,13.85,125269191.0,87713155.0,33.53,29.02
+Growth,81.87,19.69,59002768.0,55568555.0,40.12,38.67,81.89,17.81,81625780.0,61690760.0,39.51,33.92
+Balanced,75.31,18.58,70972996.0,65944785.0,36.74,35.33,75.57,16.8,97437040.0,70746845.0,36.23,31.16
+Conservative,70.35,17.84,77521678.0,72161545.0,36.67,35.3,70.72,16.12,105801677.0,77067645.0,36.2,31.19

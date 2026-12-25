@@ -110,6 +110,46 @@ class ExpectedLossEngine:
         is_review = (~is_decline) & ((pd_v >= pd_review_thresh) | (ecl_v >= ecl_review_thresh))
         return np.where(is_decline, "DECLINE", np.where(is_review, "REVIEW", "APPROVE"))
 
+    @staticmethod
+    def diagnose_policy_trigger(
+        pd_arr: np.ndarray,
+        ecl_arr: np.ndarray,
+        tier_thresholds: dict,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Single shared underwriting decision + trigger rule (stricter of PD rule and ECL rule).
+        Returns (decisions, triggers):
+          - decision in {"APPROVE", "REVIEW", "DECLINE"}
+          - trigger  in {"NONE", "PD", "ECL", "BOTH"} indicating which rule(s) triggered
+            the final decision tier.
+        """
+        pd_v = np.asarray(pd_arr, dtype=float)
+        ecl_v = np.asarray(ecl_arr, dtype=float)
+        ecl_rev = float(tier_thresholds["review_threshold"])
+        ecl_dec = float(tier_thresholds["decline_threshold"])
+        pd_rev = float(tier_thresholds["pd_review_threshold"])
+        pd_dec = float(tier_thresholds["pd_decline_threshold"])
+
+        pd_is_dec = pd_v >= pd_dec
+        ecl_is_dec = ecl_v >= ecl_dec
+        is_dec = pd_is_dec | ecl_is_dec
+
+        pd_is_rev = (~is_dec) & (pd_v >= pd_rev)
+        ecl_is_rev = (~is_dec) & (ecl_v >= ecl_rev)
+        is_rev = pd_is_rev | ecl_is_rev
+
+        decisions = np.where(is_dec, "DECLINE", np.where(is_rev, "REVIEW", "APPROVE"))
+        triggers = np.where(
+            is_dec,
+            np.where(pd_is_dec & ecl_is_dec, "BOTH", np.where(pd_is_dec, "PD", "ECL")),
+            np.where(
+                is_rev,
+                np.where(pd_is_rev & ecl_is_rev, "BOTH", np.where(pd_is_rev, "PD", "ECL")),
+                "NONE",
+            ),
+        )
+        return decisions, triggers
+
     @classmethod
     def apply_tier_policy(
         cls,
@@ -118,14 +158,8 @@ class ExpectedLossEngine:
         tier_thresholds: dict,
     ) -> np.ndarray:
         """Apply a tier threshold dict using the single shared 2D PD+ECL policy function."""
-        return cls.apply_underwriting_policy(
-            pd_arr=pd_arr,
-            ecl_arr=ecl_arr,
-            ecl_review_thresh=float(tier_thresholds["review_threshold"]),
-            ecl_decline_thresh=float(tier_thresholds["decline_threshold"]),
-            pd_review_thresh=float(tier_thresholds["pd_review_threshold"]),
-            pd_decline_thresh=float(tier_thresholds["pd_decline_threshold"]),
-        )
+        decisions, _ = cls.diagnose_policy_trigger(pd_arr, ecl_arr, tier_thresholds)
+        return decisions
 
     @staticmethod
     def apply_ecl_policy(
@@ -347,4 +381,28 @@ class ExpectedLossEngine:
             rec["exp_breakeven_margin_pct"] = be_exp
             rec["act_breakeven_margin_pct"] = be_act
             rows.append(rec)
+        return pd.DataFrame(rows)
+
+    @staticmethod
+    def lgd_sensitivity_table(
+        lgd_grid: list,
+        lifetime_margin: float = 0.20,
+        baseline_lgd: float = 0.60,
+    ) -> pd.DataFrame:
+        """
+        Compute the profit-optimal pure PD cutoff = margin / (margin + LGD) across
+        candidate LGD assumptions at a fixed assumed lifetime margin.
+        """
+        rows = []
+        for lgd_val in lgd_grid:
+            lgd_f = float(lgd_val)
+            pd_cut = lifetime_margin / (lifetime_margin + lgd_f)
+            rows.append(
+                {
+                    "assumed_lgd_pct": round(lgd_f * 100.0, 1),
+                    "assumed_margin_pct": round(lifetime_margin * 100.0, 1),
+                    "profit_optimal_pd_cutoff_pct": round(pd_cut * 100.0, 2),
+                    "is_baseline": bool(abs(lgd_f - baseline_lgd) < 1e-9),
+                }
+            )
         return pd.DataFrame(rows)

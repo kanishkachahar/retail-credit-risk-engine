@@ -193,13 +193,80 @@ def main() -> None:
     )
     stress_df.to_csv(reports_dir / "05_oot_stress_sample.csv", index=False)
 
-    # 4. Evaluate all 7 policies on untouched OOT Test + Margin Sensitivity Table
+    # 4. Evaluate all 7 policies on untouched OOT Test (Mature <= Dec 2017 main view + Full OOT)
     rows = [
         engine.evaluate_policy(code, name, decs, y_te, pd_te, ead_te, ecl_te, actl_te)
         for (code, name), decs in tagged_oot_decisions.items()
     ]
     policy_df = pd.DataFrame(rows)
     policy_df.to_csv(reports_dir / "05_policy_comparison.csv", index=False)
+
+    # Mature OOT (<= Dec 2017, main view) policy comparison & break-even margins (no threshold or recommendation changes!)
+    date_col = cfg["data"]["date_column"]
+    mature_cutoff = pd.Timestamp(cfg["monitoring"].get("mature_oot_cutoff", "2017-12-31"))
+    te_dates = pd.to_datetime(df_test[date_col], errors="coerce")
+    mat_mask = (te_dates <= mature_cutoff).values
+
+    mature_rows = [
+        engine.evaluate_policy(
+            code,
+            name,
+            decs[mat_mask],
+            y_te[mat_mask],
+            pd_te[mat_mask],
+            ead_te[mat_mask],
+            ecl_te[mat_mask],
+            actl_te[mat_mask],
+        )
+        for (code, name), decs in tagged_oot_decisions.items()
+    ]
+    mature_policy_df = pd.DataFrame(mature_rows)
+    mature_policy_df.to_csv(reports_dir / "05_policy_comparison_mature.csv", index=False)
+
+    # Side-by-side Mature OOT vs Full OOT policy summary
+    side_by_side = pd.merge(
+        mature_policy_df[
+            [
+                "policy_code",
+                "approve_pct",
+                "approved_bad_rate_pct",
+                "expected_savings",
+                "actual_savings",
+                "expected_breakeven_margin_pct",
+                "actual_breakeven_margin_pct",
+            ]
+        ],
+        policy_df[
+            [
+                "policy_code",
+                "approve_pct",
+                "approved_bad_rate_pct",
+                "expected_savings",
+                "actual_savings",
+                "expected_breakeven_margin_pct",
+                "actual_breakeven_margin_pct",
+            ]
+        ],
+        on="policy_code",
+        suffixes=("_mature", "_full"),
+    )
+    side_by_side.to_csv(reports_dir / "05_policy_mature_vs_full.csv", index=False)
+    print(f"\nMature OOT (<= {mature_cutoff.strftime('%Y-%m')}, N={int(mat_mask.sum()):,}) Policy Comparison (20% Margin):")
+    print(
+        mature_policy_df[
+            [
+                "policy_code",
+                "approve_pct",
+                "review_pct",
+                "decline_pct",
+                "approved_bad_rate_pct",
+                "expected_savings",
+                "actual_savings",
+                "expected_breakeven_margin_pct",
+                "actual_breakeven_margin_pct",
+            ]
+        ].to_string(index=False)
+    )
 
     val_sens_df = engine.margin_sensitivity_table(
         val_policy_decisions, y_va, pd_va, ead_va, ecl_va, actl_va, margin_grid
@@ -210,6 +277,14 @@ def main() -> None:
         tagged_oot_decisions, y_te, pd_te, ead_te, ecl_te, actl_te, margin_grid
     )
     oot_sens_df.to_csv(reports_dir / "05_margin_sensitivity.csv", index=False)
+
+    lgd_grid = [float(x) for x in el_cfg.get("lgd_sensitivity_grid", [0.45, 0.60, 0.75, 0.90])]
+    lgd_sens_df = engine.lgd_sensitivity_table(
+        lgd_grid, lifetime_margin=engine.assumed_lifetime_margin, baseline_lgd=engine.lgd
+    )
+    lgd_sens_df.to_csv(reports_dir / "05_lgd_sensitivity.csv", index=False)
+    print("\nLGD Sensitivity — Profit-Optimal Pure PD Cutoff = margin / (margin + LGD):")
+    print(lgd_sens_df.to_string(index=False))
 
     print(f"\n7-Policy Comparison on OOT Test (Assumed Lifetime Margin = {engine.assumed_lifetime_margin:.0%}):")
     cols = [

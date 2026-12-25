@@ -1,0 +1,5 @@
+assumed_lgd_pct,assumed_margin_pct,profit_optimal_pd_cutoff_pct,is_baseline
+45.0,20.0,30.77,False
+60.0,20.0,25.0,True
+75.0,20.0,21.05,False
+90.0,20.0,18.18,False

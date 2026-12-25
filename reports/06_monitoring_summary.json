@@ -1,5 +1,8 @@
 {
   "n_monthly_windows": 139,
+  "mature_oot_cutoff": "2017-12-31",
+  "mature_oot_rows": 145993,
+  "full_oot_rows": 202153,
   "recommended_policy": "Balanced",
   "policy_thresholds": {
     "review": 3764.14,
@@ -19,5 +22,42 @@
   },
   "total_alerts": 237,
   "red_alerts": 55,
-  "amber_alerts": 182
+  "amber_alerts": 182,
+  "alerts_by_split": {
+    "Train (2007-2011)": {
+      "red": 52,
+      "amber": 98,
+      "total": 150
+    },
+    "Train (2012-2016)": {
+      "red": 0,
+      "amber": 63,
+      "total": 63
+    },
+    "Train (Total)": {
+      "red": 52,
+      "amber": 161,
+      "total": 213
+    },
+    "Validation (2016-2017)": {
+      "red": 0,
+      "amber": 0,
+      "total": 0
+    },
+    "OOT Test (2017 Mature)": {
+      "red": 0,
+      "amber": 0,
+      "total": 0
+    },
+    "OOT Test (2018 Immature)": {
+      "red": 3,
+      "amber": 21,
+      "total": 24
+    },
+    "OOT Test (Total)": {
+      "red": 3,
+      "amber": 21,
+      "total": 24
+    }
+  }
 }

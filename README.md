@@ -47,17 +47,23 @@ This repository implements an end-to-end **Retail Credit Risk & Underwriting Dec
 
 ---
 
-## OOT Test Set Results (`N = 202,153`)
+## OOT Test Set Results
 
-### Champion (LR Scorecard) vs Challenger (XGBoost)
+### Mature OOT (≤ Dec 2017, Main View) vs. Full OOT Period
 
-| Model | KS (95% CI) | Gini | ROC-AUC (95% CI) | PR-AUC | Brier | ECE |
-|---|---|---|---|---|---|---|
-| **LR Scorecard (Calibrated)** | **0.2338** `[0.2242, 0.2423]` | **0.3249** | **0.6625** `[0.6558, 0.6676]` | 0.3309 | 0.1577 | **0.0177** |
-| **XGBoost Challenger (Isotonic)** | **0.2640** `[0.2541, 0.2749]` | **0.3682** | **0.6841** `[0.6777, 0.6893]` | **0.3499** | **0.1552** | 0.0211 |
-| Raw XGBoost (Uncalibrated) | 0.2653 | 0.3686 | 0.6843 | — | 0.2123 *(worse than naive 0.1665)* | 0.2343 |
+Because the Zenodo extract contains **only finished/resolved loans** (`Fully Paid` or `Charged Off`), 2018 originations are heavily right-censored toward early prepayments (observed default drops to **1.48%** in Nov 2018 and **1.04%** in Dec 2018 while predicted PD remains ~20%). The main evaluation view therefore focuses on loans issued through **Dec 2017**, shown beside the full OOT period. *(Caveat: 36- and 60-month loans issued in 2017 — and even in Validation, `2016-04` to `2017-02` — may also be partly immature, so restricting to ≤ Dec 2017 reduces rather than completely removes maturity bias.)*
 
-> *Note: Because this dataset extract captures application-time fields without bureau tradelines or delinquency history, max feature IV is ~0.12 (`fico_n`, `loan_to_revenue`), establishing a natural KS range of 0.23–0.27. Bureau-enriched production scorecards typically reach KS 0.35–0.55.*
+| OOT View | Model | Loans (`N`) | Observed DR | Mean Pred PD | KS | ROC-AUC | Brier | ECE |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Mature OOT (≤ 2017-12) ★** | **LR Scorecard (Calibrated)** | 145,993 | 23.17% | 23.40% | **0.2319** | **0.6622** | 0.1675 | **0.0040** |
+| **Mature OOT (≤ 2017-12) ★** | **XGBoost Challenger (Isotonic)** | 145,993 | 23.17% | 23.66% | **0.2593** | **0.6814** | **0.1649** | **0.0050** |
+| Full OOT (`2017-02` to `2018-12`) | LR Scorecard (Calibrated) | 202,153 | 21.11% | 22.87% | 0.2338 | 0.6625 | 0.1577 | 0.0177 |
+| Full OOT (`2017-02` to `2018-12`) | XGBoost Challenger (Isotonic) | 202,153 | 21.11% | 23.22% | 0.2640 | 0.6841 | 0.1552 | 0.0211 |
+| Full OOT (`2017-02` to `2018-12`) | Raw XGBoost (Uncalibrated) | 202,153 | 21.11% | 44.54% | 0.2653 | 0.6843 | 0.2123 *(worse than naive 0.1665)* | 0.2343 |
+
+> *Calibration Note:* Calibration aligns well on finished 2017 loans (XGBoost ECE drops from **0.0211 → 0.0050** and LR ECE from **0.0177 → 0.0040**), but Validation (`2016–2017`) and 2017 OOT may share the same finished-loans-only bias (active 36- and 60-month loans are absent from both), so true population calibration cannot be confirmed without live active-loan snapshots.
+>
+> *Domain Ceiling:* Because this dataset extract captures application-time fields without bureau tradelines or delinquency history, max feature IV is ~0.12 (`fico_n`, `loan_to_revenue`), establishing a natural KS range of 0.23–0.27. Bureau-enriched production scorecards typically reach KS 0.35–0.55.
 
 ### OOT CIBIL-Style Score Bands (LR Scorecard)
 
@@ -87,17 +93,19 @@ Each operational tier applies a **2D policy rule** (the stricter of the PD limit
 - **Role of the ECL Cap vs. Pure PD Cutoff:** Because lifetime margin is proportional to loan size, loan principal cancels out of the net-profit condition — making the profit-optimal rule a **pure PD cutoff**: `margin / (margin + LGD) = 20% / (20% + 60%) = 25%` (`Unconstrained`). The ECL dollar cap (`Balanced`: `ECL Review ≥ $3,764.14`, `ECL Decline ≥ $4,456.69`, alongside `PD Review ≥ 37.20%`, `PD Decline ≥ 40.73%`) acts as a **single-borrower exposure limit**, not a profit optimizer.
 - **Economic Assumptions (configured in `config.yaml`):** Because this Lending Club extract contains **no interest rate or loan term**, forgone revenue on declined good loans is modeled as `loan_amnt × assumed_lifetime_margin` (baseline **20%** on repaid principal), with `LGD = 60%` and review admin cost = `\$50/case`. **`REVIEW` has no modelled loss-reduction benefit** because `review_recovery_eff = 0.0` (it serves purely as a manual-referral queue). Expected cost uses `(1 - PD) × loan × margin`; backtested actual cost uses realized outcomes.
 
-| Policy Tier | Approve % | Review % | Decline % | Approved Bad Rate | Expected Savings (20% Margin) | Backtested Actual Savings (20% Margin) | Exp. Break-Even Margin | Act. Break-Even Margin |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Approve-All** (Baseline) | 100.00% | 0.00% | 0.00% | 21.11% | `$0` | `$0` | — | — |
-| **LR-Cutoff** (Top-15% Benchmark) | 87.08% | 0.00% | 12.92% | 18.50% | `$74.0M` | `$57.9M` | 44.5% | 38.0% |
-| **XGB-Cutoff** (Top-15% Benchmark) | 84.37% | 0.00% | 15.63% | 17.64% | `$95.3M` | `$77.4M` | 45.6% | 39.6% |
-| **Unconstrained** *(Profit-Optimal PD ≤ 25%)* | 60.16% | 0.00% | 39.84% | 13.85% | `$125.3M` | `$87.7M` | 33.5% | 29.0% |
-| **Growth** *(2D PD≤45.2%, ECL≤$5,361; Val 81/7/12)* | 81.89% | 5.95% | 12.15% | 17.81% | `$81.6M` | `$61.7M` | 39.5% | 33.9% |
-| **Balanced ★** *(2D PD≤40.7%, ECL≤$4,457; Val 74/7/19)* | **75.57%** | **6.32%** | **18.11%** | **16.80%** | **`$97.4M`** | **`$70.7M`** | **36.2%** | **31.2%** |
-| **Conservative** *(2D PD≤37.2%, ECL≤$4,457; Val 68/8/23)* | 70.72% | 7.76% | 21.52% | 16.12% | `$105.8M` | `$77.1M` | 36.2% | 31.2% |
+#### Policy Comparison & Break-Even Margins: Mature OOT (≤ Dec 2017, Main) vs. Full OOT (20% Assumed Margin)
 
-#### Lifetime Margin Sensitivity — OOT Expected Savings (`$M`)
+| Policy Tier | Mature Approve % | Mature Bad Rate | Mature Exp / Act Savings | Mature Exp / Act BE% | Full OOT Approve % | Full OOT Exp / Act Savings | Full OOT Exp / Act BE% |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Approve-All** (Baseline) | 100.00% | 23.17% | `$0 / $0` | — | 100.00% | `$0 / $0` | — |
+| **LR-Cutoff** (Top-15% Benchmark) | 86.25% | 20.26% | `$56.0M / $53.2M` | 44.5% / 42.9% | 87.08% | `$74.0M / $57.9M` | 44.5% / 38.0% |
+| **XGB-Cutoff** (Top-15% Benchmark) | 83.81% | 19.42% | `$70.2M / $68.1M` | 45.7% / 44.7% | 84.37% | `$95.3M / $77.4M` | 45.6% / 39.6% |
+| **Unconstrained** *(Profit-Optimal PD ≤ 25%)* | 58.69% | 15.32% | `$92.1M / $84.6M` | 33.6% / 32.3% | 60.16% | `$125.3M / $87.7M` | 33.5% / 29.0% |
+| **Growth** *(2D PD≤45.2%, ECL≤$5,361; Val 81/7/12)* | 81.87% | 19.69% | `$59.0M / $55.6M` | 40.1% / 38.7% | 81.89% | `$81.6M / $61.7M` | 39.5% / 33.9% |
+| **Balanced ★** *(2D PD≤40.7%, ECL≤$4,457; Val 74/7/19)* | **75.31%** | **18.58%** | **`$71.0M / $65.9M`** | **36.7% / 35.3%** | **75.57%** | **`$97.4M / $70.7M`** | **36.2% / 31.2%** |
+| **Conservative** *(2D PD≤37.2%, ECL≤$4,457; Val 68/8/23)* | 70.35% | 17.84% | `$77.5M / $72.2M` | 36.7% / 35.3% | 70.72% | `$105.8M / $77.1M` | 36.2% / 31.2% |
+
+#### Lifetime Margin Sensitivity — Full OOT Expected Savings (`$M`)
 
 | Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp. Break-Even | Act. Break-Even |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -109,11 +117,42 @@ Each operational tier applies a **2D policy rule** (the stricter of the PD limit
 
 > *Honest Benchmark Comparison:* On OOT at 20% assumed lifetime margin, the `XGB-Cutoff` benchmark approves more applicants (**84.4%** vs **75.6%**) and achieves higher backtested actual savings (**\$77.4M** vs **\$70.7M**), while `Balanced` delivers slightly higher expected savings (**\$97.4M** vs **\$95.3M**), a lower approved bad rate (**16.8%** vs **17.6%**), and caps single-borrower dollar exposure. At margins `>= 25%`, `XGB-Cutoff` overtakes `Balanced` on expected savings as well; above **31.2%** actual lifetime margin, `Balanced` stops outperforming `Approve-All`.
 
-### Monitoring Stability (PSI / CSI) & Feature Agreement
+#### LGD Sensitivity — Profit-Optimal Pure PD Cutoff (`margin / (margin + LGD)` at 20% Margin)
 
-- **PSI (Train → OOT Test):** XGB Calibrated PD = **`0.0307`** (`GREEN`) | ECL = **`0.0500`** (`GREEN`) | LR Score = **`0.0712`** (`GREEN`)
-- **CSI (Train → OOT Test):** All features `< 0.07` (`GREEN`) — `loan_to_revenue` (`0.0656`), `fico_n` (`0.0454`), `revenue` (`0.0430`), `loan_amnt` (`0.0380`), `dti_n` (`0.0077`), `home_ownership_n` (`0.0072`)
-- **Cross-Model Consensus:** Both WOE Information Value and XGBoost TreeSHAP rank the exact same top-3 drivers: **`fico_n` (`IV=0.1232`, `|SHAP|=0.3383`) → `loan_to_revenue` (`IV=0.1219`, `|SHAP|=0.2515`) → `dti_n` (`IV=0.0772`, `|SHAP|=0.1824`)**.
+Because LGD (`60%`) is an assumption (no recovery data in this extract), the table below shows how the profit-optimal pure PD cutoff moves across alternative unsecured LGD assumptions:
+
+| Assumed LGD | Assumed Lifetime Margin | Profit-Optimal PD Cutoff | Note |
+|---:|---:|---:|---|
+| 45% | 20% | **30.77%** | Optimistic recovery sensitivity |
+| **60%** | **20%** | **25.00%** | **Baseline assumption in `config.yaml`** |
+| 75% | 20% | **21.05%** | Conservative unsecured retail sensitivity |
+| 90% | 20% | **18.18%** | Severe low-recovery sensitivity |
+
+### Monitoring Stability (PSI / CSI), Monthly Alerts & Feature Agreement
+
+- **PSI (Train → Full OOT Test):** XGB Calibrated PD = **`0.0307`** (`GREEN`) | ECL = **`0.0500`** (`GREEN`) | LR Score = **`0.0712`** (`GREEN`)
+- **CSI (Train → Full OOT Test):** All features `< 0.07` (`GREEN`) — `loan_to_revenue` (`0.0656`), `fico_n` (`0.0454`), `revenue` (`0.0430`), `loan_amnt` (`0.0380`), `dti_n` (`0.0077`), `home_ownership_n` (`0.0072`)
+- **Monthly Cohort Alerts (139 monthly windows, `237` total alerts):**
+
+| Period Group | RED Alerts | AMBER Alerts | Total | Primary Cause |
+|---|---:|---:|---:|---|
+| **Train (`2007–2011`)** | **52** | **98** | **150** | Early post-crisis origination mix and small cohort sizes vs. the `2016–2017` Validation baseline. |
+| **Train (`2012–2016`)** | **0** | **63** | **63** | All 51 months from `2012-01` to `2016-03` have a **+4.1 to +10.0 pp calibration gap**, because calibration used Validation (`24.85%` DR) while Train had `18.69%` DR. |
+| **Validation (`2016–2017`)** | **0** | **0** | **0** | Reference baseline period for AUC, KS, and frozen policy thresholds. |
+| **OOT Test (`2017` Mature)** | **0** | **0** | **0** | Stable across all 11 monthly cohorts in 2017. |
+| **OOT Test (`2018` Immature)** | **3** | **21** | **24** | Late-2018 right-censoring drives observed DR down to `1–4%` vs. `~20%` predicted PD, triggering calibration-gap and AUC/KS alerts. |
+
+### Decision-Aligned Explainability (XGBoost TreeSHAP + Exposure Limit)
+
+- **Shared Reason-Code Engine (`src/explainability.py`):** Used identically by `scripts/07`, FastAPI `/score`, and the Streamlit dashboard.
+- **SHAP Space Disclosure:** TreeSHAP attributes feature impact in **raw XGBoost log-odds space (before Isotonic calibration)**. Because Isotonic calibration is monotonic, positive SHAP values reliably identify risk-increasing PD factors.
+- **Rule Alignment & Guardrails:**
+  - `APPROVE` returns **no adverse reasons (`[]`)**.
+  - Only **risk-increasing** factors (`SHAP > 0`) are returned (even if fewer than 3).
+  - When the **ECL exposure limit** triggers (`ECL` or `BOTH`), `"Loan size / expected credit loss exceeds exposure limit"` is emitted as the lead reason.
+  - **Fair-Lending Guardrail:** `addr_state` is **never shown** as a customer-facing reason. Internal governance audit (`reports/07_internal_fair_lending_state_audit.csv`) shows `addr_state` would have ranked in the raw top-3 positive SHAP factors for **6,817 of 49,382 adverse OOT cases (13.80%)** (`119` rank-1, `1,739` rank-2, `4,959` rank-3) — informing the FIX 6 fair-lending evaluation.
+  - **Scorecard Separation:** `reports/03_scorecard_points_table.csv` explains the **300–900 LR Scorecard only**, not the XGBoost + ECL underwriting decision.
+- **Cross-Model Global Consensus:** Both WOE IV and XGBoost TreeSHAP rank the exact same top-3 drivers: **`fico_n` (`IV=0.1232`, `|SHAP|=0.3383`) → `loan_to_revenue` (`IV=0.1219`, `|SHAP|=0.2515`) → `dti_n` (`IV=0.0772`, `|SHAP|=0.1824`)**.
 
 ---
 
@@ -211,6 +250,15 @@ curl -X POST http://localhost:8000/score \
     "policy_tier": "Balanced"
   }'
 ```
+
+---
+
+## Dataset Citation
+
+- **Dataset:** Ariza-Garzón, M. J., Sanz-Guerrero, M., Arroyo Gallardo, J., & Lending Club (2024). *Lending Club loan dataset for granting models*. Zenodo. https://doi.org/10.5281/zenodo.11295916
+- **Associated Research:**
+  - Ariza-Garzón, M. J., Arroyo, J., Caparrini, A., & Segovia-Vargas, M. J. (2020). *Explainability of a Machine Learning Granting Scoring Model in Peer-to-Peer Lending*. IEEE Access, 8, 64873–64890.
+  - Sanz-Guerrero, M., & Arroyo, J. (2024). *Credit Risk Meets Large Language Models: Building a Risk Indicator from Loan Descriptions in P2P Lending* (arXiv:2401.16458).
 
 ---
 

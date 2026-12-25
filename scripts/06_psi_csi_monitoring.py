@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT))
 from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
-from src.evaluation import ks_statistic
+from src.evaluation import evaluate_binary_model, ks_statistic
 from src.expected_loss import ExpectedLossEngine
 from src.monitoring import calculate_psi, compute_csi, psi_status
 from src.scorecard import CreditScorecard
@@ -96,15 +96,57 @@ def main() -> None:
         df_all["xgb_cal_pd"].values, df_all["ecl"].values, rec_cfg
     )
 
-    # LR Scores & calibrated PD for PSI tracking
+    # LR Scores & calibrated PD for PSI tracking and Mature vs Full OOT comparison
     lr_score_tr = sc.predict_score(tr_woe[woe_feats])
     lr_score_va = sc.predict_score(va_woe[woe_feats])
     lr_score_te = sc.predict_score(te_woe[woe_feats])
     df_all["lr_score"] = np.concatenate([lr_score_tr, lr_score_va, lr_score_te])
 
+    lr_pd_tr = sc.predict_proba(tr_woe[woe_feats], calibrated=True)
+    lr_pd_va = sc.predict_proba(va_woe[woe_feats], calibrated=True)
+    lr_pd_te = sc.predict_proba(te_woe[woe_feats], calibrated=True)
+    df_all["lr_cal_pd"] = np.concatenate([lr_pd_tr, lr_pd_va, lr_pd_te])
+
     tr_mask = df_all["split"] == "Train"
     va_mask = df_all["split"] == "Validation"
     te_mask = df_all["split"] == "OOT Test"
+
+    # 0. Mature OOT (<= Dec 2017, main view) vs Full OOT Period side-by-side
+    # Because the dataset contains only finished loans, 2018 originations are heavily
+    # right-censored toward early prepayments; 2017 and validation loans may also be partly immature.
+    mature_cutoff = pd.Timestamp(mon_cfg.get("mature_oot_cutoff", "2017-12-31"))
+    te_df_full = df_all.loc[te_mask].copy()
+    te_df_mature = te_df_full[te_df_full[date_col] <= mature_cutoff].copy()
+
+    maturity_rows = []
+    for view_label, sub_df in [
+        (f"Mature OOT (<= {mature_cutoff.strftime('%Y-%m')}) [Main View]", te_df_mature),
+        ("Full OOT (2017-02 to 2018-12)", te_df_full),
+    ]:
+        y_sub = sub_df[target].values
+        for mdl_label, pd_col in [
+            ("LR Scorecard (Calibrated)", "lr_cal_pd"),
+            ("XGBoost Challenger (Isotonic)", "xgb_cal_pd"),
+        ]:
+            ev = evaluate_binary_model(y_sub, sub_df[pd_col].values, mdl_label, view_label)
+            maturity_rows.append(
+                {
+                    "oot_view": view_label,
+                    "model": mdl_label,
+                    "n_loans": ev["n"],
+                    "default_rate_pct": round(ev["actual_default_rate"] * 100.0, 2),
+                    "mean_pred_pd_pct": round(ev["mean_pred_pd"] * 100.0, 2),
+                    "ks": ev["ks"],
+                    "roc_auc": ev["roc_auc"],
+                    "gini": ev["gini"],
+                    "brier": ev["brier"],
+                    "ece": ev["ece"],
+                }
+            )
+    maturity_df = pd.DataFrame(maturity_rows)
+    maturity_df.to_csv(reports_dir / "06_oot_maturity_comparison.csv", index=False)
+    print(f"\nOOT Maturity Comparison (Mature Cutoff <= {mature_cutoff.strftime('%Y-%m-%d')} vs Full OOT):")
+    print(maturity_df.to_string(index=False))
 
     # 1. PSI Summary (Train -> Validation, Train -> OOT Test)
     psi_rows = []
@@ -234,8 +276,43 @@ def main() -> None:
     alerts_df = pd.DataFrame(alerts) if alerts else pd.DataFrame(columns=["period", "split", "severity", "rule", "value"])
     alerts_df.to_csv(reports_dir / "06_alert_summary.csv", index=False)
 
+    # Alert breakdown by split (including Train 2007-2011 vs 2012+ and OOT 2017 vs 2018)
+    alert_split_rows = []
+    for sp_label, mask_expr in [
+        ("Train (2007-2011)", (alerts_df["split"] == "Train") & (alerts_df["period"] <= "2011-12")),
+        ("Train (2012-2016)", (alerts_df["split"] == "Train") & (alerts_df["period"] >= "2012-01")),
+        ("Train (Total)", alerts_df["split"] == "Train"),
+        ("Validation (2016-2017)", alerts_df["split"] == "Validation"),
+        ("OOT Test (2017 Mature)", (alerts_df["split"] == "OOT Test") & (alerts_df["period"] <= "2017-12")),
+        ("OOT Test (2018 Immature)", (alerts_df["split"] == "OOT Test") & (alerts_df["period"] >= "2018-01")),
+        ("OOT Test (Total)", alerts_df["split"] == "OOT Test"),
+    ]:
+        sub_a = alerts_df[mask_expr]
+        n_red = int((sub_a["severity"] == "RED").sum())
+        n_amb = int((sub_a["severity"] == "AMBER").sum())
+        alert_split_rows.append(
+            {
+                "period_group": sp_label,
+                "red_alerts": n_red,
+                "amber_alerts": n_amb,
+                "total_alerts": n_red + n_amb,
+            }
+        )
+    alert_by_split_df = pd.DataFrame(alert_split_rows)
+    alert_by_split_df.to_csv(reports_dir / "06_alert_by_split.csv", index=False)
+    print("\nMonitoring Alerts Split by Period & Severity:")
+    print(alert_by_split_df.to_string(index=False))
+
+    alerts_by_split_dict = {
+        r["period_group"]: {"red": int(r["red_alerts"]), "amber": int(r["amber_alerts"]), "total": int(r["total_alerts"])}
+        for _, r in alert_by_split_df.iterrows()
+    }
+
     summary = {
         "n_monthly_windows": int(len(monthly_df)),
+        "mature_oot_cutoff": mature_cutoff.strftime("%Y-%m-%d"),
+        "mature_oot_rows": int(len(te_df_mature)),
+        "full_oot_rows": int(len(te_df_full)),
         "recommended_policy": rec_policy,
         "policy_thresholds": {
             "review": rec_rev,
@@ -254,6 +331,7 @@ def main() -> None:
         "total_alerts": int(len(alerts_df)),
         "red_alerts": int((alerts_df["severity"] == "RED").sum()) if len(alerts_df) else 0,
         "amber_alerts": int((alerts_df["severity"] == "AMBER").sum()) if len(alerts_df) else 0,
+        "alerts_by_split": alerts_by_split_dict,
     }
     with open(reports_dir / "06_monitoring_summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
