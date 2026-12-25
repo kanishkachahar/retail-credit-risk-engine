@@ -96,6 +96,16 @@ def audit_columns(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _parse_issue_dates(series: pd.Series) -> pd.Series:
+    """Parse Lending Club issue_d strings (e.g. 'Dec-2015') without dateutil fallback warnings."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return series
+    parsed = pd.to_datetime(series, format="%b-%Y", errors="coerce")
+    if parsed.isna().all() and series.notna().any():
+        parsed = pd.to_datetime(series, format="ISO8601", errors="coerce")
+    return parsed
+
+
 def clean_raw_dataset(df: pd.DataFrame, config: dict, keep_proxies: bool = False) -> pd.DataFrame:
     """
     Remove post-approval leakage, ID/text columns, and (by default) lender proxies.
@@ -120,7 +130,7 @@ def clean_raw_dataset(df: pd.DataFrame, config: dict, keep_proxies: bool = False
 
     # Standardize origination date
     if date_col in cleaned.columns:
-        cleaned[date_col] = pd.to_datetime(cleaned[date_col], errors="coerce")
+        cleaned[date_col] = _parse_issue_dates(cleaned[date_col])
 
     return cleaned
 
@@ -139,7 +149,7 @@ def chronological_oot_split(
     val_ratio = float(split_cfg["val_ratio"])
 
     work = df.copy()
-    work[date_col] = pd.to_datetime(work[date_col], errors="coerce")
+    work[date_col] = _parse_issue_dates(work[date_col])
     work = work.sort_values(date_col, kind="mergesort").reset_index(drop=True)
 
     n = len(work)

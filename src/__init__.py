@@ -1,5 +1,14 @@
 """Core modules for the Retail Credit Risk & Underwriting Decision Engine."""
 
+import warnings
+
+try:
+    from tqdm import TqdmWarning
+
+    warnings.filterwarnings("ignore", category=TqdmWarning)
+except ImportError:
+    pass
+
 from src.config import load_config, get_project_root, resolve_path
 from src.binning import WOEBinner
 from src.scorecard import CreditScorecard
