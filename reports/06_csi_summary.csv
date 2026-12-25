@@ -1,0 +1,8 @@
+feature,csi_train_to_val,status_val,csi_train_to_test,status_test
+loan_to_revenue,0.0224,GREEN,0.0656,GREEN
+fico_n,0.0014,GREEN,0.0454,GREEN
+revenue,0.0095,GREEN,0.043,GREEN
+loan_amnt,0.0112,GREEN,0.038,GREEN
+dti_n,0.0012,GREEN,0.0077,GREEN
+home_ownership_n,0.0056,GREEN,0.0072,GREEN
+experience_c,0.0,GREEN,0.0,GREEN

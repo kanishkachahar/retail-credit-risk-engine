@@ -1,0 +1,21 @@
+{
+  "n_monthly_windows": 139,
+  "recommended_policy": "Balanced",
+  "policy_thresholds": {
+    "review": 3764.14,
+    "decline": 4456.69
+  },
+  "validation_baseline": {
+    "auc": 0.6713,
+    "ks": 0.2436,
+    "approve_pct": 80.0
+  },
+  "psi_train_to_test": {
+    "XGB Calibrated PD": 0.0307,
+    "Expected Credit Loss (ECL)": 0.05,
+    "LR Scorecard Score (300-900)": 0.0712
+  },
+  "total_alerts": 234,
+  "red_alerts": 55,
+  "amber_alerts": 179
+}

@@ -1,0 +1,31 @@
+{
+  "lgd": 0.6,
+  "review_cost": 50.0,
+  "review_recovery_eff": 0.7,
+  "decline_opp_cost": 100.0,
+  "lr_top15_pd_cutoff": 0.362821,
+  "xgb_top15_pd_cutoff": 0.371961,
+  "constrained_ecl_thresholds": {
+    "Growth": {
+      "review_threshold": 4456.69,
+      "decline_threshold": 5361.43,
+      "target_approve_pct": 0.85,
+      "target_review_pct": 0.05,
+      "target_decline_pct": 0.1
+    },
+    "Balanced": {
+      "review_threshold": 3764.14,
+      "decline_threshold": 4456.69,
+      "target_approve_pct": 0.8,
+      "target_review_pct": 0.05,
+      "target_decline_pct": 0.15
+    },
+    "Conservative": {
+      "review_threshold": 3278.73,
+      "decline_threshold": 4456.69,
+      "target_approve_pct": 0.75,
+      "target_review_pct": 0.1,
+      "target_decline_pct": 0.15
+    }
+  }
+}

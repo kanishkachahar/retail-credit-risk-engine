@@ -1,0 +1,4 @@
+split,date_range,rows,defaults,default_rate_pct,purpose
+Train (70%),2007-06 to 2016-04,943376,176347,18.69,"WOE binning, model training, feature statistics"
+Validation (15%),2016-04 to 2017-02,202152,50228,24.85,"Early stopping, probability calibration, policy thresholds"
+OOT Test (15%),2017-02 to 2018-12,202153,42674,21.11,Final untouched out-of-time evaluation & backtesting

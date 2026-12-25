@@ -1,0 +1,11 @@
+feature,encoded_col,mean_abs_shap,rank_shap
+fico_n,fico_n,0.3383,1
+loan_to_revenue,loan_to_revenue,0.2515,2
+dti_n,dti_n,0.1824,3
+purpose,purpose_enc,0.1182,4
+home_ownership_n,home_ownership_n_enc,0.1178,5
+loan_amnt,loan_amnt,0.1083,6
+addr_state,addr_state_enc,0.0733,7
+emp_length,emp_length_enc,0.0448,8
+revenue,revenue,0.0326,9
+experience_c,experience_c,0.0,10

@@ -1,0 +1,5 @@
+segment,n,share_pct,default_rate_pct,avg_loan_amnt,avg_fico,avg_dti,avg_revenue
+Both Reject (High Risk Consensus),24113,11.93,40.57,20662.0,677.1,27.33,66109.0
+XGB Rejects / LR Approves (Swap-Out),7488,3.7,37.51,21004.0,692.8,23.43,90447.0
+LR Rejects / XGB Approves (Swap-In),8949,4.43,27.53,17634.0,683.7,23.07,61444.0
+Both Approve (Low Risk Consensus),161603,79.94,17.09,13022.0,709.9,17.24,88778.0

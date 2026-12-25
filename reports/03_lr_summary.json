@@ -1,0 +1,17 @@
+{
+  "oot_ks": 0.2338,
+  "oot_ks_ci": [
+    0.2242,
+    0.2423
+  ],
+  "oot_auc": 0.6625,
+  "oot_auc_ci": [
+    0.6558,
+    0.6676
+  ],
+  "oot_gini": 0.325,
+  "score_min_oot": 511,
+  "score_max_oot": 870,
+  "score_mean_oot": 687.4,
+  "populated_bands": 7
+}

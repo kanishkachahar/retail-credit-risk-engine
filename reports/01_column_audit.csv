@@ -1,0 +1,16 @@
+column,dtype,null_count,null_pct,n_unique,category,reason
+id,int64,0,0.0,1347681,ID_OR_TEXT,Loan identifier - non-predictive
+issue_d,str,0,0.0,139,TIME,Loan origination date used strictly for chronological OOT split
+revenue,float64,0,0.0,65608,KEEP,Annual income stated at application
+dti_n,float64,0,0.0,7068,KEEP,Normalized debt-to-income ratio at application
+loan_amnt,int64,0,0.0,1560,KEEP,Requested loan principal at application (also EAD)
+fico_n,float64,0,0.0,48,KEEP,Normalized FICO credit bureau score at application
+experience_c,int64,0,0.0,2,KEEP,Categorized credit/employment experience at application
+emp_length,str,0,0.0,12,KEEP,Self-reported employment tenure at application
+purpose,str,0,0.0,14,KEEP,Applicant-stated loan purpose
+home_ownership_n,str,0,0.0,4,KEEP,Normalized housing tenure at application
+addr_state,str,0,0.0,51,KEEP,Applicant state of residence
+zip_code,str,1,0.0,945,ID_OR_TEXT,Masked 3-digit zip code (high cardinality)
+Default,int64,0,0.0,2,TARGET,"Binary loan outcome: 0 = Fully Paid, 1 = Defaulted / Charged Off"
+title,str,16657,1.24,61451,ID_OR_TEXT,Free-text loan title (high cardinality)
+desc,str,1228582,91.16,109539,ID_OR_TEXT,Free-text loan description (high missingness; excluded from tabular scorecard)
