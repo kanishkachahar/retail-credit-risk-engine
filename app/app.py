@@ -1,0 +1,551 @@
+"""
+Retail Credit Risk & Underwriting Decision Engine — Interactive Dashboard
+6-Tab Streamlit Application
+
+Tabs:
+  1. Executive Overview         — OOT timeline, headline KPIs, Balanced policy snapshot
+  2. Scorecard & Challenger     — LR vs XGBoost table, WOE/IV, CIBIL score bands, calibration, swap-set
+  3. Live Applicant Scorer      — Interactive What-If Scorer (CIBIL Score + Calibrated PD + ECL + Reason Codes + Sensitivity)
+  4. Underwriting Policies      — 7-policy comparison (Growth / Balanced / Conservative), savings charts, risk bands
+  5. Monitoring & Explainability— PSI/CSI traffic lights, monthly AUC/KS/calibration, alert log, SHAP & sample cases
+  6. Macro Stress Testing       — Basel-style recession PD multiplier & LGD shock simulator
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import joblib
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from src.binning import WOEBinner
+from src.config import load_config, resolve_path
+from src.data_pipeline import FeaturePreprocessor
+from src.expected_loss import ExpectedLossEngine
+from src.explainability import AdverseActionExplainer
+from src.scorecard import CreditScorecard
+
+CFG = load_config()
+REPORTS = resolve_path(CFG["paths"]["reports_dir"])
+MODELS = resolve_path(CFG["paths"]["models_dir"])
+REC_POLICY = CFG["expected_loss"]["recommended_policy"]
+
+st.set_page_config(
+    page_title="Retail Credit Risk & Underwriting Engine",
+    page_icon="🏦",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+st.markdown(
+    """
+<style>
+.badge-approve {
+    background:#1e8449; color:white; padding:4px 12px; border-radius:6px; font-weight:700; letter-spacing:0.5px;
+}
+.badge-review {
+    background:#d68910; color:white; padding:4px 12px; border-radius:6px; font-weight:700; letter-spacing:0.5px;
+}
+.badge-decline {
+    background:#c0392b; color:white; padding:4px 12px; border-radius:6px; font-weight:700; letter-spacing:0.5px;
+}
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+
+def load_csv(name: str):
+    p = REPORTS / name
+    if p.exists():
+        return pd.read_csv(p)
+    st.warning(f"Report file missing: `reports/{name}`. Run `python run_pipeline.py` first.")
+    return None
+
+
+def load_json(name: str):
+    p = REPORTS / name
+    if p.exists():
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return None
+
+
+def show_img(name: str, caption: str = ""):
+    p = REPORTS / name
+    if p.exists():
+        st.image(str(p), caption=caption, width="stretch")
+    else:
+        st.info(f"Plot not yet generated: `reports/{name}`")
+
+
+def decision_badge(dec: str) -> str:
+    cls = {"APPROVE": "badge-approve", "REVIEW": "badge-review", "DECLINE": "badge-decline"}.get(dec, "")
+    return f'<span class="{cls}">{dec}</span>'
+
+
+def style_traffic_light(val: str) -> str:
+    if val == "GREEN":
+        return "background-color:#d5f5e3; color:#145a32; font-weight:600"
+    if val == "AMBER":
+        return "background-color:#fef3cd; color:#7d6608; font-weight:600"
+    if val == "RED":
+        return "background-color:#fadbd8; color:#922b21; font-weight:700"
+    return ""
+
+
+@st.cache_resource(show_spinner="Loading trained scoring artifacts...")
+def load_artifacts():
+    artifacts = {}
+    try:
+        artifacts["prep"] = FeaturePreprocessor.load(MODELS / "feature_preprocessor.pkl")
+        artifacts["binner"] = WOEBinner.load(MODELS / "woe_binner.pkl")
+        artifacts["scorecard"] = CreditScorecard.load(MODELS / "logistic_scorecard.pkl")
+        artifacts["xgb_bundle"] = joblib.load(MODELS / "xgboost_challenger_calibrated.pkl")
+    except Exception as exc:
+        artifacts["error"] = str(exc)
+    return artifacts
+
+
+# ── Header ──────────────────────────────────────────────────────────────────
+st.title("Retail Credit Risk & Underwriting Decision Engine")
+st.caption(
+    "WOE/IV Logistic Scorecard + Calibrated XGBoost Challenger | Expected Credit Loss (PD × EAD × LGD) | "
+    "PSI/CSI Governance | Adverse-Action Reason Codes & SHAP | Basel-Style Macro Stress Testing"
+)
+
+tabs = st.tabs(
+    [
+        "1. Executive Overview",
+        "2. Scorecard & Challenger",
+        "3. Live Applicant Scorer",
+        "4. Underwriting Policies",
+        "5. Monitoring & Explainability",
+        "6. Macro Stress Testing",
+    ]
+)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 1: EXECUTIVE OVERVIEW
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[0]:
+    st.header("Executive Summary & Pipeline Architecture")
+    meta = load_json("01_dataset_metadata.json")
+    comp_df = load_csv("04_lr_vs_xgb_comparison.csv")
+    pol_df = load_csv("05_policy_comparison.csv")
+    mon_json = load_json("06_monitoring_summary.json")
+    split_df = load_csv("01_split_summary.csv")
+
+    if comp_df is not None and pol_df is not None:
+        oot_lr = comp_df[(comp_df["split"] == "OOT Test") & (comp_df["model"].str.contains("LR"))].iloc[0]
+        oot_xgb = comp_df[(comp_df["split"] == "OOT Test") & (comp_df["model"].str.contains("XGBoost"))].iloc[0]
+        rec_row = pol_df[pol_df["policy_code"] == REC_POLICY].iloc[0]
+
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Dataset Size", f"{meta['n_clean_rows']:,}" if meta else "~1.35M")
+        k2.metric("LR Scorecard OOT KS", f"{oot_lr['ks']:.4f}", f"AUC {oot_lr['roc_auc']:.4f}")
+        k3.metric("XGBoost OOT KS", f"{oot_xgb['ks']:.4f}", f"Brier {oot_xgb['brier']:.4f}")
+        k4.metric(
+            f"{REC_POLICY} Tier Savings",
+            f"${rec_row['expected_savings']/1e6:,.1f}M",
+            f"Approve {rec_row['approve_pct']:.1f}%",
+        )
+        if mon_json:
+            psi_pd = mon_json["psi_train_to_test"].get("XGB Calibrated PD", 0.0)
+            k5.metric("OOT PD Stability (PSI)", f"{psi_pd:.4f}", "GREEN (< 0.10)" if psi_pd < 0.10 else "CHECK")
+
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        st.markdown(
+            f"""
+            ### End-to-End Retail Underwriting Lifecycle
+            1. **Leakage Audit & Out-of-Time Split** — Strips post-approval & lender-proxy columns (`recoveries`, `total_pymnt`, `grade`, `sub_grade`, `int_rate`) and splits chronologically by `issue_d` (70% Train / 15% Validation / 15% OOT Test).
+            2. **Train-Only WOE / IV Binning** — `WOEBinner` fits quantile and categorical bins strictly on training data with monotonicity governance checks.
+            3. **Interpretable LR Scorecard (300–900)** — Calibrated Logistic Regression + portfolio-anchored PDO scaling (`base_score=650`, `base_odds=4:1`, `PDO=75`) populating all 7 CIBIL-style bands monotonically.
+            4. **Calibrated XGBoost Challenger** — Captures non-linear interactions; Isotonic calibration removes `scale_pos_weight` probability inflation and is validated via Swap-Set Analysis.
+            5. **Expected Credit Loss Decisioning** — `ECL = Calibrated PD × EAD × LGD (60%)` across business-native tiers (`Growth`, `{REC_POLICY}`, `Conservative`) with validation-frozen thresholds.
+            6. **Governance, Transparency & Stress Testing** — Monthly PSI/CSI monitoring, linear WOE reason codes + TreeSHAP, FastAPI `/score` endpoint, and Basel-style recession stress testing.
+            """
+        )
+    with c2:
+        st.subheader("Chronological Out-of-Time Splits")
+        if split_df is not None:
+            st.dataframe(split_df, width="stretch", hide_index=True)
+
+    show_img("01_eda_overview.png", caption="EDA Overview: Origination Trends, FICO, Loan-to-Revenue, and Housing Default Rates")
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 2: SCORECARD & CHALLENGER
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[1]:
+    st.header("Champion (LR Scorecard) vs Challenger (XGBoost)")
+
+    comp_df = load_csv("04_lr_vs_xgb_comparison.csv")
+    if comp_df is not None:
+        st.subheader("Discrimination & Calibration Across Splits")
+        st.dataframe(comp_df, width="stretch", hide_index=True)
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("WOE / Information Value Ranking")
+        iv_df = load_csv("02_woe_iv_summary.csv")
+        if iv_df is not None:
+            st.dataframe(iv_df, width="stretch", hide_index=True)
+    with c2:
+        st.subheader("OOT CIBIL-Style Score Bands (300–900)")
+        band_df = load_csv("03_score_band_analysis.csv")
+        if band_df is not None:
+            st.dataframe(band_df, width="stretch", hide_index=True)
+
+    c3, c4 = st.columns(2)
+    with c3:
+        show_img("03_scorecard_diagnostics.png", caption="LR Scorecard Score Spread, Band Monotonicity, KS Curve & Coefficients")
+    with c4:
+        show_img("04_calibration_curve.png", caption="Reliability Diagram & Calibration Impact on Predicted PD")
+
+    st.subheader("Calibration Benchmark & Swap-Set Analysis (85% Approval Cutoff)")
+    c5, c6 = st.columns(2)
+    with c5:
+        cal_df = load_csv("04_calibration_comparison.csv")
+        if cal_df is not None:
+            st.dataframe(
+                cal_df[["model", "brier", "naive_brier", "ece", "mean_pred_pd", "actual_default_rate", "ks"]],
+                width="stretch",
+                hide_index=True,
+            )
+    with c6:
+        swap_df = load_csv("04_swap_set_analysis.csv")
+        if swap_df is not None:
+            st.dataframe(swap_df, width="stretch", hide_index=True)
+
+    with st.expander("View Auditable Scorecard Points Table (Bin-Level Points)"):
+        pts_df = load_csv("03_scorecard_points_table.csv")
+        if pts_df is not None:
+            st.dataframe(pts_df, width="stretch", hide_index=True)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 3: LIVE APPLICANT SCORER
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[2]:
+    st.header("Interactive Applicant What-If Scorer")
+    st.caption("Simulate real-time LR Credit Score, Calibrated XGBoost PD, ECL, Policy Decision, and Adverse-Action Reason Codes.")
+
+    art = load_artifacts()
+    thresh_json = load_json("05_policy_thresholds.json")
+    meta = load_json("01_dataset_metadata.json")
+
+    if "error" in art or thresh_json is None:
+        st.error(f"Models or policy thresholds missing. Run `python run_pipeline.py` first. ({art.get('error', '')})")
+    else:
+        prep = art["prep"]
+        binner = art["binner"]
+        sc = art["scorecard"]
+        xgb_model = art["xgb_bundle"]["xgb_model"]
+        calibrator = art["xgb_bundle"]["calibrator"]
+        lgd = float(thresh_json["lgd"])
+        fico_lo, fico_hi = meta["fico_range"] if meta else (662, 848)
+
+        tiers = list(thresh_json["constrained_ecl_thresholds"].keys())
+        default_tier_idx = tiers.index(REC_POLICY) if REC_POLICY in tiers else 0
+
+        in1, in2, in3 = st.columns(3)
+        with in1:
+            fico = st.slider("FICO Score (fico_n)", min_value=int(fico_lo), max_value=int(fico_hi), value=700, step=2)
+            dti = st.slider("Debt-to-Income Ratio (dti_n, %)", min_value=0.0, max_value=40.0, value=18.0, step=0.5)
+            selected_tier = st.selectbox("Underwriting Policy Tier", options=tiers, index=default_tier_idx)
+        with in2:
+            loan_amnt = st.slider("Requested Loan Amount ($)", min_value=1_000, max_value=40_000, value=15_000, step=500)
+            revenue = st.slider("Annual Income / Revenue ($)", min_value=15_000, max_value=250_000, value=65_000, step=2_500)
+        with in3:
+            ho_opts = prep.cat_vocab_.get("home_ownership_n", ["MORTGAGE", "RENT", "OWN"])
+            home_own = st.selectbox("Home Ownership", options=ho_opts, index=0)
+            emp_opts = prep.cat_vocab_.get("emp_length", ["10+ years", "5 years", "2 years", "< 1 year"])
+            emp_len = st.selectbox("Employment Length", options=emp_opts, index=0)
+            purp_opts = prep.cat_vocab_.get("purpose", ["debt_consolidation", "credit_card", "home_improvement"])
+            purpose = st.selectbox("Loan Purpose", options=purp_opts, index=0)
+
+        tier_cfg = thresh_json["constrained_ecl_thresholds"][selected_tier]
+        tier_rev = float(tier_cfg["review_threshold"])
+        tier_dec = float(tier_cfg["decline_threshold"])
+
+        row_dict = {
+            "fico_n": float(fico),
+            "dti_n": float(dti),
+            "loan_amnt": float(loan_amnt),
+            "revenue": float(revenue),
+            "experience_c": prep.train_numeric_medians_.get("experience_c", 1.0),
+            "home_ownership_n": home_own,
+            "emp_length": emp_len,
+            "purpose": purpose,
+            "addr_state": prep.cat_modes_.get("addr_state", "CA"),
+        }
+        row_df = pd.DataFrame([row_dict])
+        eng_df = prep.add_engineered_features(row_df)
+        X_xgb = prep.transform_for_xgb(row_df)
+        X_woe = binner.transform(eng_df[prep.numeric_cols + prep.categorical_cols])
+
+        raw_xgb_pd = float(xgb_model.predict_proba(X_xgb)[0, 1])
+        cal_xgb_pd = float(calibrator.predict([raw_xgb_pd])[0])
+        cal_lr_pd = float(sc.predict_proba(X_woe, calibrated=True)[0])
+        credit_score = int(sc.predict_score(X_woe)[0])
+        ecl_val = cal_xgb_pd * loan_amnt * lgd
+        decision = "DECLINE" if ecl_val >= tier_dec else ("REVIEW" if ecl_val >= tier_rev else "APPROVE")
+
+        st.markdown("---")
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("CIBIL-Style Score", f"{credit_score} / 900")
+        m2.metric("Calibrated XGB PD", f"{cal_xgb_pd*100:.2f}%")
+        m3.metric("Calibrated LR PD", f"{cal_lr_pd*100:.2f}%")
+        m4.metric("Expected Credit Loss", f"${ecl_val:,.2f}", f"LGD {lgd:.0%}")
+        with m5:
+            st.markdown(f"**{selected_tier} Policy Decision**")
+            st.markdown(decision_badge(decision), unsafe_allow_html=True)
+            st.caption(f"Review ≥ ${tier_rev:,.0f} | Decline ≥ ${tier_dec:,.0f}")
+
+        r_col, s_col = st.columns(2)
+        with r_col:
+            st.subheader("Scorecard Risk Drivers (WOE Contributions)")
+            explainer = AdverseActionExplainer(sc, CFG["reason_codes"])
+            exp = explainer.explain_single(X_woe.iloc[0], credit_score, decision)
+            exp_df = pd.DataFrame(exp["all_contributions"])
+            st.dataframe(
+                exp_df[["feature", "woe", "score_points_impact", "label"]],
+                width="stretch",
+                hide_index=True,
+            )
+
+        with s_col:
+            st.subheader("ECL Sensitivity Across Loan Amounts")
+            sweep_amnts = np.linspace(2_000, 40_000, 39)
+            sweep_df = pd.DataFrame([dict(row_dict, loan_amnt=float(a)) for a in sweep_amnts])
+            sweep_X = prep.transform_for_xgb(sweep_df)
+            sweep_pd = calibrator.predict(xgb_model.predict_proba(sweep_X)[:, 1])
+            sweep_ecl = sweep_pd * sweep_amnts * lgd
+
+            fig, ax = plt.subplots(figsize=(7, 4))
+            ax.plot(sweep_amnts / 1000, sweep_ecl, color="#2E86AB", linewidth=2.2, label="Applicant ECL ($)")
+            ax.axhline(tier_rev, color="#F39C12", linestyle="--", label=f"Review Cutoff (${tier_rev:,.0f})")
+            ax.axhline(tier_dec, color="#E74C3C", linestyle="--", label=f"Decline Cutoff (${tier_dec:,.0f})")
+            ax.scatter([loan_amnt / 1000], [ecl_val], color="#C0392B", s=80, zorder=5, label="Current Selection")
+            ax.set_xlabel("Loan Amount ($ Thousands)")
+            ax.set_ylabel("Expected Credit Loss ($)")
+            ax.set_title(f"ECL Boundary Sensitivity ({selected_tier} Tier)", fontweight="bold")
+            ax.legend(fontsize=8)
+            ax.grid(True, alpha=0.3)
+            st.pyplot(fig)
+            plt.close(fig)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 4: UNDERWRITING POLICIES
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[3]:
+    st.header("Expected Credit Loss Decisioning & Policy Comparison")
+    st.info(
+        "All policy thresholds are frozen from the Validation split and evaluated unchanged on OOT Test. "
+        "Backtested savings assume LGD = 60%, Review Cost = $50/case (70% default mitigation), and Decline Opportunity Cost = $100/good borrower."
+    )
+
+    pol_df = load_csv("05_policy_comparison.csv")
+    if pol_df is not None:
+        st.subheader("7-Policy Comparison Table (OOT Test)")
+        st.dataframe(pol_df, width="stretch", hide_index=True)
+
+    show_img("05_policy_comparison.png", caption="Expected & Actual Savings, Approved Bad Rate, and Decision Mix")
+
+    band_df = load_csv("05_risk_band_summary.csv")
+    if band_df is not None:
+        st.subheader("Portfolio Exposure & ECL by Calibrated PD Risk Band")
+        st.dataframe(band_df, width="stretch", hide_index=True)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 5: MONITORING & EXPLAINABILITY
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[4]:
+    st.header("Production-Style Monitoring (PSI / CSI) & SHAP Explainability")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Population Stability Index (PSI)")
+        psi_df = load_csv("06_psi_summary.csv")
+        if psi_df is not None:
+            st.dataframe(
+                psi_df.style.map(style_traffic_light, subset=["status_val", "status_test"]),
+                width="stretch",
+                hide_index=True,
+            )
+    with c2:
+        st.subheader("Characteristic Stability Index (CSI)")
+        csi_df = load_csv("06_csi_summary.csv")
+        if csi_df is not None:
+            st.dataframe(
+                csi_df.style.map(style_traffic_light, subset=["status_val", "status_test"]),
+                width="stretch",
+                hide_index=True,
+            )
+
+    st.subheader("Monthly Cohort Stability & Calibration Tracking")
+    m1, m2 = st.columns(2)
+    with m1:
+        show_img("06_monthly_auc_ks.png", caption="Monthly ROC-AUC & KS vs Validation Baseline")
+    with m2:
+        show_img("06_policy_decision_mix.png", caption=f"Monthly {REC_POLICY} Policy Decision Mix (Frozen Thresholds)")
+    show_img("06_monthly_calibration.png", caption="Monthly Calibration Tracking (Mean Calibrated PD vs Observed Default Rate)")
+
+    alerts_df = load_csv("06_alert_summary.csv")
+    if alerts_df is not None and len(alerts_df) > 0:
+        st.subheader("Monitoring Alert Log")
+        sev_filter = st.multiselect("Filter Alert Severity", options=["RED", "AMBER"], default=["RED", "AMBER"])
+        filtered = alerts_df[alerts_df["severity"].isin(sev_filter)]
+        st.dataframe(
+            filtered.style.map(style_traffic_light, subset=["severity"]),
+            width="stretch",
+            hide_index=True,
+        )
+
+    st.markdown("---")
+    st.subheader("Explainability: XGBoost SHAP & Adverse-Action Reason Codes")
+    e1, e2 = st.columns(2)
+    with e1:
+        show_img("07_shap_summary.png", caption="TreeSHAP Beeswarm Summary (OOT Stratified Sample)")
+    with e2:
+        show_img("07_shap_bar.png", caption="Global Mean |SHAP| Feature Importance")
+
+    d1, d2 = st.columns(2)
+    with d1:
+        show_img("07_shap_dependence_fico.png", caption="SHAP Dependence: FICO Score")
+        show_img("07_shap_dependence_dti.png", caption="SHAP Dependence: DTI")
+    with d2:
+        show_img("07_shap_dependence_loan_to_revenue.png", caption="SHAP Dependence: Loan-to-Revenue Ratio")
+        show_img("07_shap_dependence_loan_amnt.png", caption="SHAP Dependence: Loan Amount")
+
+    sample_df = load_csv("07_sample_explanations.csv")
+    if sample_df is not None:
+        st.subheader("Sample Applicant Decision & Reason-Code Walkthrough")
+        st.dataframe(sample_df, width="stretch", hide_index=True)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# TAB 6: BASEL-STYLE MACRO STRESS TESTING
+# ═══════════════════════════════════════════════════════════════════════════
+with tabs[5]:
+    st.header("Basel-Style Macroeconomic Stress-Testing Simulator")
+    st.caption(
+        "Simulate adverse macroeconomic regimes (recession PD shocks and collateral/recovery LGD stress) "
+        "on the OOT Test portfolio under validation-frozen underwriting thresholds."
+    )
+
+    stress_df = load_csv("05_oot_stress_sample.csv")
+    thresh_json = load_json("05_policy_thresholds.json")
+
+    if stress_df is not None and thresh_json is not None:
+        tiers = list(thresh_json["constrained_ecl_thresholds"].keys())
+        default_idx = tiers.index(REC_POLICY) if REC_POLICY in tiers else 0
+
+        sc1, sc2, sc3 = st.columns(3)
+        with sc1:
+            stress_tier = st.selectbox("Active Policy Tier", options=tiers, index=default_idx, key="stress_tier")
+        with sc2:
+            pd_mult = st.slider("Recession PD Multiplier", min_value=1.00, max_value=2.00, value=1.35, step=0.05)
+        with sc3:
+            stressed_lgd = st.slider("Stressed LGD (%)", min_value=50, max_value=85, value=70, step=5) / 100.0
+
+        tier_cfg = thresh_json["constrained_ecl_thresholds"][stress_tier]
+        rev_t = float(tier_cfg["review_threshold"])
+        dec_t = float(tier_cfg["decline_threshold"])
+        base_lgd = float(thresh_json["lgd"])
+
+        base_pd = stress_df["calibrated_pd"].values
+        ead = stress_df["loan_amnt"].values
+        stressed_pd = np.clip(base_pd * pd_mult, 0.0, 0.99)
+
+        base_ecl = base_pd * ead * base_lgd
+        stress_ecl = stressed_pd * ead * stressed_lgd
+
+        base_dec = np.where(base_ecl >= dec_t, "DECLINE", np.where(base_ecl >= rev_t, "REVIEW", "APPROVE"))
+        stress_dec = np.where(stress_ecl >= dec_t, "DECLINE", np.where(stress_ecl >= rev_t, "REVIEW", "APPROVE"))
+
+        base_apr_pct = float((base_dec == "APPROVE").mean() * 100)
+        stress_apr_pct = float((stress_dec == "APPROVE").mean() * 100)
+        base_dec_pct = float((base_dec == "DECLINE").mean() * 100)
+        stress_dec_pct = float((stress_dec == "DECLINE").mean() * 100)
+        base_mean_ecl = float(base_ecl[base_dec == "APPROVE"].mean()) if (base_dec == "APPROVE").any() else 0.0
+        stress_mean_ecl = float(stress_ecl[stress_dec == "APPROVE"].mean()) if (stress_dec == "APPROVE").any() else 0.0
+        base_port_ecl = float(base_ecl[base_dec == "APPROVE"].sum())
+        stress_port_ecl = float(stress_ecl[stress_dec == "APPROVE"].sum())
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Stressed Approval Rate", f"{stress_apr_pct:.1f}%", f"{stress_apr_pct - base_apr_pct:+.1f} pp vs Base")
+        k2.metric("Stressed Decline Rate", f"{stress_dec_pct:.1f}%", f"{stress_dec_pct - base_dec_pct:+.1f} pp vs Base")
+        k3.metric("Mean Approved ECL / Loan", f"${stress_mean_ecl:,.0f}", f"${stress_mean_ecl - base_mean_ecl:+,.0f} vs Base")
+        k4.metric(
+            "Sample Approved ECL Pool",
+            f"${stress_port_ecl/1e6:,.2f}M",
+            f"{(stress_port_ecl / max(base_port_ecl, 1) - 1) * 100:+.1f}% vs Base",
+        )
+
+        # Scenario Ladder Table & Charts
+        scenarios = [
+            ("Baseline (1.00× PD, 60% LGD)", 1.00, base_lgd),
+            ("Mild Downturn (1.25× PD, 65% LGD)", 1.25, 0.65),
+            ("Adverse Recession (1.50× PD, 70% LGD)", 1.50, 0.70),
+            ("Severe Stress (1.75× PD, 75% LGD)", 1.75, 0.75),
+            (f"Custom ({pd_mult:.2f}× PD, {int(stressed_lgd*100)}% LGD)", pd_mult, stressed_lgd),
+        ]
+        sc_rows = []
+        for s_name, mult, lgd_s in scenarios:
+            p_s = np.clip(base_pd * mult, 0.0, 0.99)
+            e_s = p_s * ead * lgd_s
+            d_s = np.where(e_s >= dec_t, "DECLINE", np.where(e_s >= rev_t, "REVIEW", "APPROVE"))
+            apr_m = d_s == "APPROVE"
+            sc_rows.append(
+                {
+                    "Scenario": s_name,
+                    "Approve %": round(float(apr_m.mean() * 100), 1),
+                    "Review %": round(float((d_s == "REVIEW").mean() * 100), 1),
+                    "Decline %": round(float((d_s == "DECLINE").mean() * 100), 1),
+                    "Mean Portfolio PD %": round(float(p_s.mean() * 100), 2),
+                    "Approved ECL / Loan ($)": round(float(e_s[apr_m].mean()), 0) if apr_m.any() else 0.0,
+                    "Total Unfiltered ECL ($M)": round(float(e_s.sum() / 1e6), 2),
+                }
+            )
+        sc_table = pd.DataFrame(sc_rows)
+        st.subheader(f"Stress Scenario Ladder — {stress_tier} Tier (Frozen Cutoffs: Review ≥ ${rev_t:,.0f}, Decline ≥ ${dec_t:,.0f})")
+        st.dataframe(sc_table, width="stretch", hide_index=True)
+
+        p1, p2 = st.columns(2)
+        with p1:
+            fig, ax = plt.subplots(figsize=(7, 4.2))
+            mults = np.linspace(1.0, 2.0, 21)
+            apr_curve, dec_curve = [], []
+            for m in mults:
+                e_m = np.clip(base_pd * m, 0.0, 0.99) * ead * stressed_lgd
+                d_m = np.where(e_m >= dec_t, "DECLINE", np.where(e_m >= rev_t, "REVIEW", "APPROVE"))
+                apr_curve.append((d_m == "APPROVE").mean() * 100)
+                dec_curve.append((d_m == "DECLINE").mean() * 100)
+            ax.plot(mults, apr_curve, color="#27AE60", linewidth=2.2, label="Approve %")
+            ax.plot(mults, dec_curve, color="#E74C3C", linewidth=2.2, label="Decline %")
+            ax.axvline(pd_mult, color="#2C3E50", linestyle="--", label=f"Selected ({pd_mult:.2f}×)")
+            ax.set_xlabel("Recession PD Multiplier")
+            ax.set_ylabel("Share of Applications (%)")
+            ax.set_title(f"Automatic Risk Tightening Under Stress (LGD={int(stressed_lgd*100)}%)", fontweight="bold")
+            ax.legend(fontsize=8.5)
+            ax.grid(True, alpha=0.3)
+            st.pyplot(fig)
+            plt.close(fig)
+
+        with p2:
+            fig, ax = plt.subplots(figsize=(7, 4.2))
+            x_pos = np.arange(len(sc_table))
+            ax.barh(sc_table["Scenario"][::-1], sc_table["Total Unfiltered ECL ($M)"][::-1], color="#8E44AD", alpha=0.88)
+            ax.set_xlabel("Total Unfiltered Sample ECL ($ Millions)")
+            ax.set_title("Portfolio Loss Exposure Across Macro Regimes", fontweight="bold")
+            ax.grid(True, axis="x", alpha=0.3)
+            st.pyplot(fig)
+            plt.close(fig)
