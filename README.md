@@ -80,21 +80,34 @@ This repository implements an end-to-end **Retail Credit Risk & Underwriting Dec
 | LR Rejects / XGB Approves (Swap-In) | 8,949 | 4.43% | **27.53%** | LR flags above-average risk |
 | Both Approve (Low-Risk Consensus) | 161,603 | 79.94% | **17.09%** | Core low-risk pool |
 
-### Expected Credit Loss Underwriting Tiers (`ECL = Calibrated PD × EAD × LGD 60%`)
+### Expected Credit Loss + Maximum PD Underwriting Tiers (`ECL = Calibrated PD × EAD × LGD 60%`)
 
-Validation-frozen **Balanced** tier thresholds: **Review ≥ `$3,764.14`**, **Decline ≥ `$4,456.69`**.
+Each operational tier applies a **2D policy rule** (the stricter of the PD limit and the ECL limit), with all thresholds fitted strictly on **Validation** (`reports/05_policy_thresholds.json`) via one shared function (`ExpectedLossEngine.apply_underwriting_policy`):
+- **Policy Selection Rule:** `Balanced` was selected strictly on Validation **only among the three operational tiers** (`Growth`, `Balanced`, `Conservative`) subject to a `>= 70%` validation approval floor. `XGB-Cutoff` is a benchmark and was not eligible for selection.
+- **Role of the ECL Cap vs. Pure PD Cutoff:** Because lifetime margin is proportional to loan size, loan principal cancels out of the net-profit condition — making the profit-optimal rule a **pure PD cutoff**: `margin / (margin + LGD) = 20% / (20% + 60%) = 25%` (`Unconstrained`). The ECL dollar cap (`Balanced`: `ECL Review ≥ $3,764.14`, `ECL Decline ≥ $4,456.69`, alongside `PD Review ≥ 37.20%`, `PD Decline ≥ 40.73%`) acts as a **single-borrower exposure limit**, not a profit optimizer.
+- **Economic Assumptions (configured in `config.yaml`):** Because this Lending Club extract contains **no interest rate or loan term**, forgone revenue on declined good loans is modeled as `loan_amnt × assumed_lifetime_margin` (baseline **20%** on repaid principal), with `LGD = 60%` and review admin cost = `\$50/case`. **`REVIEW` has no modelled loss-reduction benefit** because `review_recovery_eff = 0.0` (it serves purely as a manual-referral queue). Expected cost uses `(1 - PD) × loan × margin`; backtested actual cost uses realized outcomes.
 
-| Policy Tier | Approve % | Review % | Decline % | Approved Bad Rate | Expected Savings | Backtested Actual Savings | Exp. Cost / Loan |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Approve-All** (Baseline) | 100.00% | 0.00% | 0.00% | 21.11% | `$0` | `$0` | `$2,239.61` |
-| **LR-Cutoff** (Top-15% Decline) | 87.08% | 0.00% | 12.92% | 18.50% | `$132.9M` | `$120.8M` | `$1,582.19` |
-| **XGB-Cutoff** (Top-15% Decline) | 84.37% | 0.00% | 15.63% | 17.64% | `$167.9M` | `$154.4M` | `$1,409.01` |
-| **Unconstrained** Min-Cost EL | 1.29% | 2.03% | 96.68% | 4.44% | `$437.0M` | `$395.6M` | *(Operationally unviable)* |
-| **Growth** (85 / 5 / 10) | 84.81% | 4.75% | 10.44% | 18.69% | `$183.0M` | `$165.0M` | `$1,334.19` |
-| **Balanced (80 / 5 / 15) ★** | **80.46%** | **4.35%** | **15.19%** | **18.13%** | **`$221.7M`** | **`$199.7M`** | **`$1,143.09`** |
-| **Conservative** (75 / 10 / 15) | 75.96% | 8.85% | 15.19% | 17.53% | `$243.6M` | `$219.6M` | `$1,034.55` |
+| Policy Tier | Approve % | Review % | Decline % | Approved Bad Rate | Expected Savings (20% Margin) | Backtested Actual Savings (20% Margin) | Exp. Break-Even Margin | Act. Break-Even Margin |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Approve-All** (Baseline) | 100.00% | 0.00% | 0.00% | 21.11% | `$0` | `$0` | — | — |
+| **LR-Cutoff** (Top-15% Benchmark) | 87.08% | 0.00% | 12.92% | 18.50% | `$74.0M` | `$57.9M` | 44.5% | 38.0% |
+| **XGB-Cutoff** (Top-15% Benchmark) | 84.37% | 0.00% | 15.63% | 17.64% | `$95.3M` | `$77.4M` | 45.6% | 39.6% |
+| **Unconstrained** *(Profit-Optimal PD ≤ 25%)* | 60.16% | 0.00% | 39.84% | 13.85% | `$125.3M` | `$87.7M` | 33.5% | 29.0% |
+| **Growth** *(2D PD≤45.2%, ECL≤$5,361; Val 81/7/12)* | 81.89% | 5.95% | 12.15% | 17.81% | `$81.6M` | `$61.7M` | 39.5% | 33.9% |
+| **Balanced ★** *(2D PD≤40.7%, ECL≤$4,457; Val 74/7/19)* | **75.57%** | **6.32%** | **18.11%** | **16.80%** | **`$97.4M`** | **`$70.7M`** | **36.2%** | **31.2%** |
+| **Conservative** *(2D PD≤37.2%, ECL≤$4,457; Val 68/8/23)* | 70.72% | 7.76% | 21.52% | 16.12% | `$105.8M` | `$77.1M` | 36.2% | 31.2% |
 
-> *Backtested figures assume LGD = 60%, manual review cost = \$50/case (70% default mitigation efficiency), and decline opportunity cost = \$100 per falsely declined non-defaulter.*
+#### Lifetime Margin Sensitivity — OOT Expected Savings (`$M`)
+
+| Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp. Break-Even | Act. Break-Even |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **XGB-Cutoff** | `$132.6M` | `$113.9M` | `$95.3M` | `$76.7M` | `$58.1M` | `$39.4M` | 45.6% | 39.6% |
+| **Growth** | `$123.5M` | `$102.6M` | `$81.6M` | `$60.7M` | `$39.8M` | `$18.9M` | 39.5% | 33.9% |
+| **Balanced ★** | `$157.5M` | `$127.5M` | `$97.4M` | `$67.4M` | `$37.4M` | `$7.4M` | 36.2% | 31.2% |
+| **Conservative** | `$171.1M` | `$138.5M` | `$105.8M` | `$73.2M` | `$40.5M` | `$7.8M` | 36.2% | 31.2% |
+| **Unconstrained** | `$217.9M` | `$171.6M` | `$125.3M` | `$79.0M` | `$32.7M` | `-$13.6M` | 33.5% | 29.0% |
+
+> *Honest Benchmark Comparison:* On OOT at 20% assumed lifetime margin, the `XGB-Cutoff` benchmark approves more applicants (**84.4%** vs **75.6%**) and achieves higher backtested actual savings (**\$77.4M** vs **\$70.7M**), while `Balanced` delivers slightly higher expected savings (**\$97.4M** vs **\$95.3M**), a lower approved bad rate (**16.8%** vs **17.6%**), and caps single-borrower dollar exposure. At margins `>= 25%`, `XGB-Cutoff` overtakes `Balanced` on expected savings as well; above **31.2%** actual lifetime margin, `Balanced` stops outperforming `Approve-All`.
 
 ### Monitoring Stability (PSI / CSI) & Feature Agreement
 

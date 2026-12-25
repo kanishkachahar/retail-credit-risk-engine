@@ -1,31 +1,52 @@
 {
   "lgd": 0.6,
   "review_cost": 50.0,
-  "review_recovery_eff": 0.7,
-  "decline_opp_cost": 100.0,
+  "review_recovery_eff": 0.0,
+  "assumed_lifetime_margin": 0.2,
+  "margin_assumption_note": "Dataset has no interest rate or term; lifetime net margin on repaid principal is an explicit assumption.",
+  "min_val_approve_pct": 70.0,
   "lr_top15_pd_cutoff": 0.362821,
   "xgb_top15_pd_cutoff": 0.371961,
   "constrained_ecl_thresholds": {
     "Growth": {
       "review_threshold": 4456.69,
       "decline_threshold": 5361.43,
-      "target_approve_pct": 0.85,
-      "target_review_pct": 0.05,
-      "target_decline_pct": 0.1
+      "pd_review_threshold": 0.40727004408836365,
+      "pd_decline_threshold": 0.4521521031856537,
+      "ecl_approve_quantile": 0.85,
+      "ecl_decline_quantile": 0.9,
+      "pd_approve_quantile": 0.9,
+      "pd_decline_quantile": 0.95,
+      "val_approve_pct": 81.0,
+      "val_review_pct": 6.6,
+      "val_decline_pct": 12.4
     },
     "Balanced": {
       "review_threshold": 3764.14,
       "decline_threshold": 4456.69,
-      "target_approve_pct": 0.8,
-      "target_review_pct": 0.05,
-      "target_decline_pct": 0.15
+      "pd_review_threshold": 0.37196072936058044,
+      "pd_decline_threshold": 0.40727004408836365,
+      "ecl_approve_quantile": 0.8,
+      "ecl_decline_quantile": 0.85,
+      "pd_approve_quantile": 0.85,
+      "pd_decline_quantile": 0.9,
+      "val_approve_pct": 73.7,
+      "val_review_pct": 7.3,
+      "val_decline_pct": 19.0
     },
     "Conservative": {
       "review_threshold": 3278.73,
       "decline_threshold": 4456.69,
-      "target_approve_pct": 0.75,
-      "target_review_pct": 0.1,
-      "target_decline_pct": 0.15
+      "pd_review_threshold": 0.3347073495388031,
+      "pd_decline_threshold": 0.37196072936058044,
+      "ecl_approve_quantile": 0.75,
+      "ecl_decline_quantile": 0.85,
+      "pd_approve_quantile": 0.78,
+      "pd_decline_quantile": 0.86,
+      "val_approve_pct": 68.3,
+      "val_review_pct": 8.4,
+      "val_decline_pct": 23.3
     }
-  }
+  },
+  "recommended_policy": "Balanced"
 }

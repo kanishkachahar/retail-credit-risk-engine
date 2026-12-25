@@ -135,8 +135,43 @@ def test_expected_loss_and_psi_csi():
 
     rev_t, dec_t = engine.fit_constrained_thresholds(ecls, 0.60, 0.20)
     decs = engine.apply_ecl_policy(ecls, rev_t, dec_t)
-    stats = engine.evaluate_policy("Balanced", "Test Balanced", decs, y, ecls, engine.compute_actual_loss(y, eads))
+    stats = engine.evaluate_policy(
+        "Balanced", "Test Balanced", decs, y, pds, eads, ecls, engine.compute_actual_loss(y, eads)
+    )
     assert stats["approve_pct"] + stats["review_pct"] + stats["decline_pct"] == pytest.approx(100.0, abs=0.1)
+
+    # FIX 2 check 1: Expected cost & expected savings must NOT depend on actual outcomes y_true!
+    y_flipped = 1 - y
+    stats_flipped = engine.evaluate_policy(
+        "Balanced", "Test Balanced", decs, y_flipped, pds, eads, ecls, engine.compute_actual_loss(y_flipped, eads)
+    )
+    assert stats["expected_total_cost"] == stats_flipped["expected_total_cost"]
+    assert stats["expected_savings"] == stats_flipped["expected_savings"]
+    assert stats["actual_total_cost"] != stats_flipped["actual_total_cost"]
+
+    # FIX 2 check 2: Break-even margin produces ~0 expected savings
+    be_exp_pct = stats["expected_breakeven_margin_pct"]
+    stats_at_be = engine.evaluate_policy(
+        "Balanced",
+        "Test Balanced",
+        decs,
+        y,
+        pds,
+        eads,
+        ecls,
+        engine.compute_actual_loss(y, eads),
+        lifetime_margin=be_exp_pct / 100.0,
+    )
+    assert abs(stats_at_be["expected_savings"]) < 5.0
+
+    # FIX 2 check 3: Higher assumed lifetime margin strictly reduces savings when loans are declined
+    stats_low_m = engine.evaluate_policy(
+        "Balanced", "Test", decs, y, pds, eads, ecls, engine.compute_actual_loss(y, eads), lifetime_margin=0.10
+    )
+    stats_high_m = engine.evaluate_policy(
+        "Balanced", "Test", decs, y, pds, eads, ecls, engine.compute_actual_loss(y, eads), lifetime_margin=0.35
+    )
+    assert stats_low_m["expected_savings"] > stats_high_m["expected_savings"]
 
     # Identical distributions should produce PSI ~ 0 (GREEN)
     rng = np.random.default_rng(0)
@@ -150,3 +185,26 @@ def test_expected_loss_and_psi_csi():
     psi_diff = calculate_psi(base, shifted)
     assert psi_diff >= 0.25
     assert psi_status(psi_diff) == "RED"
+
+
+def test_2d_pd_and_ecl_policy_blocks_small_high_pd_loans():
+    """A small loan with very high PD must NEVER be approved even when ECL is tiny."""
+    tier_cfg = {
+        "review_threshold": 3764.14,
+        "decline_threshold": 4456.69,
+        "pd_review_threshold": 0.3720,
+        "pd_decline_threshold": 0.4073,
+    }
+    # Case 1: $1,000 loan at 85% PD -> ECL=$510 (well below $3,764), must DECLINE via PD rule
+    # Case 2: $3,000 loan at 39% PD -> ECL=$702, must REVIEW via PD rule
+    # Case 3: $35,000 loan at 25% PD -> ECL=$5,250, must DECLINE via ECL rule
+    # Case 4: $10,000 loan at 12% PD -> ECL=$720, must APPROVE
+    pds = np.array([0.85, 0.39, 0.25, 0.12])
+    eads = np.array([1000.0, 3000.0, 35000.0, 10000.0])
+    ecls = pds * eads * 0.60
+
+    decs = ExpectedLossEngine.apply_tier_policy(pds, ecls, tier_cfg)
+    assert decs[0] == "DECLINE"
+    assert decs[1] == "REVIEW"
+    assert decs[2] == "DECLINE"
+    assert decs[3] == "APPROVE"

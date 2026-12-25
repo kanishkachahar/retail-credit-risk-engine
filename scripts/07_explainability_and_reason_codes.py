@@ -66,10 +66,9 @@ def main() -> None:
     calibrator = cal_bundle["calibrator"]
 
     with open(reports_dir / "05_policy_thresholds.json", "r", encoding="utf-8") as f:
-        rec_policy = cfg["expected_loss"]["recommended_policy"]
-        rec_cfg = json.load(f)["constrained_ecl_thresholds"][rec_policy]
-    rec_rev = float(rec_cfg["review_threshold"])
-    rec_dec = float(rec_cfg["decline_threshold"])
+        thresh_json = json.load(f)
+        rec_policy = thresh_json.get("recommended_policy", cfg["expected_loss"]["recommended_policy"])
+        rec_cfg = thresh_json["constrained_ecl_thresholds"][rec_policy]
 
     X_te_xgb = prep.transform_for_xgb(df_te)
     pd_xgb = calibrator.predict(xgb_model.predict_proba(X_te_xgb)[:, 1])
@@ -79,7 +78,7 @@ def main() -> None:
     engine = ExpectedLossEngine(cfg["expected_loss"])
     ead_te = df_te["loan_amnt"].fillna(prep.train_numeric_medians_["loan_amnt"]).values
     ecl_te = engine.compute_ecl(pd_xgb, ead_te)
-    policy_decs = engine.apply_ecl_policy(ecl_te, rec_rev, rec_dec)
+    policy_decs = engine.apply_tier_policy(pd_xgb, ecl_te, rec_cfg)
 
     # 1. Batch LR WOE Adverse Action Reason Codes for all DECLINE + REVIEW cases
     explainer_lr = AdverseActionExplainer(sc, cfg["reason_codes"])

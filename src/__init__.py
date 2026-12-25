@@ -1,7 +1,7 @@
-"""Core modules for the Credit Risk Scorecard & Loan Approval Decision System."""
+"""Core modules for the Retail Credit Risk & Underwriting Decision Engine."""
 
 from src.config import load_config, get_project_root, resolve_path
-from src.binning import WOEBinner, BinningMaster
+from src.binning import WOEBinner
 from src.scorecard import CreditScorecard
 from src.evaluation import (
     ks_statistic,
@@ -20,7 +20,6 @@ __all__ = [
     "get_project_root",
     "resolve_path",
     "WOEBinner",
-    "BinningMaster",
     "CreditScorecard",
     "ks_statistic",
     "gini_coefficient",

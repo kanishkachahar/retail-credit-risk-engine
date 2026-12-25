@@ -347,7 +347,3 @@ class WOEBinner:
     @classmethod
     def load(cls, path: Union[str, Path]) -> "WOEBinner":
         return joblib.load(path)
-
-
-# Alias for backward compatibility with standard scorecard naming
-BinningMaster = WOEBinner

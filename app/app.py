@@ -36,7 +36,19 @@ from src.scorecard import CreditScorecard
 CFG = load_config()
 REPORTS = resolve_path(CFG["paths"]["reports_dir"])
 MODELS = resolve_path(CFG["paths"]["models_dir"])
-REC_POLICY = CFG["expected_loss"]["recommended_policy"]
+
+
+def _load_recommended_policy() -> str:
+    p = REPORTS / "05_policy_thresholds.json"
+    if p.exists():
+        with open(p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "recommended_policy" in data:
+            return str(data["recommended_policy"])
+    return str(CFG["expected_loss"]["recommended_policy"])
+
+
+REC_POLICY = _load_recommended_policy()
 
 st.set_page_config(
     page_title="Retail Credit Risk & Underwriting Engine",
@@ -275,6 +287,8 @@ with tabs[2]:
         tier_cfg = thresh_json["constrained_ecl_thresholds"][selected_tier]
         tier_rev = float(tier_cfg["review_threshold"])
         tier_dec = float(tier_cfg["decline_threshold"])
+        tier_pd_rev = float(tier_cfg["pd_review_threshold"])
+        tier_pd_dec = float(tier_cfg["pd_decline_threshold"])
 
         row_dict = {
             "fico_n": float(fico),
@@ -297,18 +311,21 @@ with tabs[2]:
         cal_lr_pd = float(sc.predict_proba(X_woe, calibrated=True)[0])
         credit_score = int(sc.predict_score(X_woe)[0])
         ecl_val = cal_xgb_pd * loan_amnt * lgd
-        decision = "DECLINE" if ecl_val >= tier_dec else ("REVIEW" if ecl_val >= tier_rev else "APPROVE")
+        decision = str(ExpectedLossEngine.apply_tier_policy([cal_xgb_pd], [ecl_val], tier_cfg)[0])
 
         st.markdown("---")
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("CIBIL-Style Score", f"{credit_score} / 900")
-        m2.metric("Calibrated XGB PD", f"{cal_xgb_pd*100:.2f}%")
+        m2.metric("Calibrated XGB PD", f"{cal_xgb_pd*100:.2f}%", f"Cap {tier_pd_dec*100:.1f}%")
         m3.metric("Calibrated LR PD", f"{cal_lr_pd*100:.2f}%")
         m4.metric("Expected Credit Loss", f"${ecl_val:,.2f}", f"LGD {lgd:.0%}")
         with m5:
             st.markdown(f"**{selected_tier} Policy Decision**")
             st.markdown(decision_badge(decision), unsafe_allow_html=True)
-            st.caption(f"Review ≥ ${tier_rev:,.0f} | Decline ≥ ${tier_dec:,.0f}")
+            st.caption(
+                f"ECL: Rev ≥ ${tier_rev:,.0f} | Dec ≥ ${tier_dec:,.0f} · "
+                f"PD: Rev ≥ {tier_pd_rev*100:.1f}% | Dec ≥ {tier_pd_dec*100:.1f}%"
+            )
 
         r_col, s_col = st.columns(2)
         with r_col:
@@ -323,22 +340,38 @@ with tabs[2]:
             )
 
         with s_col:
-            st.subheader("ECL Sensitivity Across Loan Amounts")
+            st.subheader("2D Policy Sensitivity Across Loan Amounts")
             sweep_amnts = np.linspace(2_000, 40_000, 39)
             sweep_df = pd.DataFrame([dict(row_dict, loan_amnt=float(a)) for a in sweep_amnts])
             sweep_X = prep.transform_for_xgb(sweep_df)
             sweep_pd = calibrator.predict(xgb_model.predict_proba(sweep_X)[:, 1])
             sweep_ecl = sweep_pd * sweep_amnts * lgd
+            sweep_decs = ExpectedLossEngine.apply_tier_policy(sweep_pd, sweep_ecl, tier_cfg)
 
+            dec_colors = {"APPROVE": "#27AE60", "REVIEW": "#F39C12", "DECLINE": "#E74C3C"}
             fig, ax = plt.subplots(figsize=(7, 4))
-            ax.plot(sweep_amnts / 1000, sweep_ecl, color="#2E86AB", linewidth=2.2, label="Applicant ECL ($)")
-            ax.axhline(tier_rev, color="#F39C12", linestyle="--", label=f"Review Cutoff (${tier_rev:,.0f})")
-            ax.axhline(tier_dec, color="#E74C3C", linestyle="--", label=f"Decline Cutoff (${tier_dec:,.0f})")
-            ax.scatter([loan_amnt / 1000], [ecl_val], color="#C0392B", s=80, zorder=5, label="Current Selection")
+            ax.plot(sweep_amnts / 1000, sweep_ecl, color="#7F8C8D", linewidth=1.4, alpha=0.7)
+            for dec_lbl in ["APPROVE", "REVIEW", "DECLINE"]:
+                m = sweep_decs == dec_lbl
+                if m.any():
+                    ax.scatter(
+                        sweep_amnts[m] / 1000,
+                        sweep_ecl[m],
+                        color=dec_colors[dec_lbl],
+                        s=28,
+                        label=f"{dec_lbl} (2D PD+ECL)",
+                        zorder=4,
+                    )
+            ax.axhline(tier_rev, color="#F39C12", linestyle="--", linewidth=1.0, label=f"ECL Review (${tier_rev:,.0f})")
+            ax.axhline(tier_dec, color="#E74C3C", linestyle="--", linewidth=1.0, label=f"ECL Decline (${tier_dec:,.0f})")
+            ax.scatter([loan_amnt / 1000], [ecl_val], color="black", marker="*", s=140, zorder=6, label="Selected Loan")
             ax.set_xlabel("Loan Amount ($ Thousands)")
             ax.set_ylabel("Expected Credit Loss ($)")
-            ax.set_title(f"ECL Boundary Sensitivity ({selected_tier} Tier)", fontweight="bold")
-            ax.legend(fontsize=8)
+            ax.set_title(
+                f"Decision Curve ({selected_tier}: PD Cap {tier_pd_dec*100:.1f}%, ECL Cap ${tier_dec:,.0f})",
+                fontweight="bold",
+            )
+            ax.legend(fontsize=7.5, ncol=2)
             ax.grid(True, alpha=0.3)
             st.pyplot(fig)
             plt.close(fig)
@@ -348,9 +381,15 @@ with tabs[2]:
 # ═══════════════════════════════════════════════════════════════════════════
 with tabs[3]:
     st.header("Expected Credit Loss Decisioning & Policy Comparison")
+    thresh_t4 = load_json("05_policy_thresholds.json")
+    base_m = int(round(thresh_t4["assumed_lifetime_margin"] * 100)) if thresh_t4 and "assumed_lifetime_margin" in thresh_t4 else 20
     st.info(
-        "All policy thresholds are frozen from the Validation split and evaluated unchanged on OOT Test. "
-        "Backtested savings assume LGD = 60%, Review Cost = $50/case (70% default mitigation), and Decline Opportunity Cost = $100/good borrower."
+        f"**Policy Selection & Economic Assumptions:** `{REC_POLICY}` was selected strictly on Validation **only among the three operational tiers** "
+        f"(`Growth`, `Balanced`, `Conservative`) subject to a `>= 70%` validation approval floor; `XGB-Cutoff` is an ineligible benchmark "
+        f"(on OOT at {base_m}% margin it approves more — 84.4% vs 75.6% — and achieves higher actual savings `$77.4M` vs `$70.7M`, while `Balanced` has slightly higher expected savings `$97.4M` vs `$95.3M` and a lower approved bad rate `16.8%` vs `17.6%`).\n\n"
+        f"**Why an ECL cap exists:** With lifetime margin proportional to loan size (assumed **{base_m}%** on repaid principal; no interest rate/term in data), "
+        f"the profit-optimal rule is a pure PD cutoff `margin / (margin + LGD) = 25%`. The ECL dollar cap acts as a **single-borrower exposure limit**, not a profit optimizer. "
+        f"`REVIEW` incurs `$50/case` with **no modelled loss-reduction benefit** (`review_recovery_eff = 0`)."
     )
 
     pol_df = load_csv("05_policy_comparison.csv")
@@ -358,7 +397,12 @@ with tabs[3]:
         st.subheader("7-Policy Comparison Table (OOT Test)")
         st.dataframe(pol_df, width="stretch", hide_index=True)
 
-    show_img("05_policy_comparison.png", caption="Expected & Actual Savings, Approved Bad Rate, and Decision Mix")
+    show_img("05_policy_comparison.png", caption="OOT Policy Savings, Approved Bad Rate, and Margin Sensitivity Curves")
+
+    sens_df = load_csv("05_margin_sensitivity.csv")
+    if sens_df is not None:
+        st.subheader("Lifetime Margin Sensitivity (10%–35%) & Break-Even Margin")
+        st.dataframe(sens_df, width="stretch", hide_index=True)
 
     band_df = load_csv("05_risk_band_summary.csv")
     if band_df is not None:
@@ -459,6 +503,8 @@ with tabs[5]:
         tier_cfg = thresh_json["constrained_ecl_thresholds"][stress_tier]
         rev_t = float(tier_cfg["review_threshold"])
         dec_t = float(tier_cfg["decline_threshold"])
+        pd_rev_t = float(tier_cfg["pd_review_threshold"])
+        pd_dec_t = float(tier_cfg["pd_decline_threshold"])
         base_lgd = float(thresh_json["lgd"])
 
         base_pd = stress_df["calibrated_pd"].values
@@ -468,8 +514,8 @@ with tabs[5]:
         base_ecl = base_pd * ead * base_lgd
         stress_ecl = stressed_pd * ead * stressed_lgd
 
-        base_dec = np.where(base_ecl >= dec_t, "DECLINE", np.where(base_ecl >= rev_t, "REVIEW", "APPROVE"))
-        stress_dec = np.where(stress_ecl >= dec_t, "DECLINE", np.where(stress_ecl >= rev_t, "REVIEW", "APPROVE"))
+        base_dec = ExpectedLossEngine.apply_tier_policy(base_pd, base_ecl, tier_cfg)
+        stress_dec = ExpectedLossEngine.apply_tier_policy(stressed_pd, stress_ecl, tier_cfg)
 
         base_apr_pct = float((base_dec == "APPROVE").mean() * 100)
         stress_apr_pct = float((stress_dec == "APPROVE").mean() * 100)
@@ -502,7 +548,7 @@ with tabs[5]:
         for s_name, mult, lgd_s in scenarios:
             p_s = np.clip(base_pd * mult, 0.0, 0.99)
             e_s = p_s * ead * lgd_s
-            d_s = np.where(e_s >= dec_t, "DECLINE", np.where(e_s >= rev_t, "REVIEW", "APPROVE"))
+            d_s = ExpectedLossEngine.apply_tier_policy(p_s, e_s, tier_cfg)
             apr_m = d_s == "APPROVE"
             sc_rows.append(
                 {
@@ -516,7 +562,10 @@ with tabs[5]:
                 }
             )
         sc_table = pd.DataFrame(sc_rows)
-        st.subheader(f"Stress Scenario Ladder — {stress_tier} Tier (Frozen Cutoffs: Review ≥ ${rev_t:,.0f}, Decline ≥ ${dec_t:,.0f})")
+        st.subheader(
+            f"Stress Scenario Ladder — {stress_tier} Tier "
+            f"(ECL: ≥${rev_t:,.0f}/${dec_t:,.0f} | PD: ≥{pd_rev_t*100:.1f}%/{pd_dec_t*100:.1f}%)"
+        )
         st.dataframe(sc_table, width="stretch", hide_index=True)
 
         p1, p2 = st.columns(2)
@@ -525,8 +574,9 @@ with tabs[5]:
             mults = np.linspace(1.0, 2.0, 21)
             apr_curve, dec_curve = [], []
             for m in mults:
-                e_m = np.clip(base_pd * m, 0.0, 0.99) * ead * stressed_lgd
-                d_m = np.where(e_m >= dec_t, "DECLINE", np.where(e_m >= rev_t, "REVIEW", "APPROVE"))
+                p_m = np.clip(base_pd * m, 0.0, 0.99)
+                e_m = p_m * ead * stressed_lgd
+                d_m = ExpectedLossEngine.apply_tier_policy(p_m, e_m, tier_cfg)
                 apr_curve.append((d_m == "APPROVE").mean() * 100)
                 dec_curve.append((d_m == "DECLINE").mean() * 100)
             ax.plot(mults, apr_curve, color="#27AE60", linewidth=2.2, label="Approve %")

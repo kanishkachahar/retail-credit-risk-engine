@@ -2,16 +2,13 @@
 Logistic Regression Credit Risk Scorecard with CIBIL-style 300-900 PDO Scaling
 and Independent Probability Calibration.
 
-Upgrades over standard naive scorecards:
+Design details:
 1. Fits unweighted Logistic Regression on WOE features so predicted probabilities
-   reflect true portfolio default odds (instead of inflated 0.44+ balanced probs),
-   AND optionally fits an Isotonic calibrator on the validation set to minimize
-   Brier score and ECE.
-2. Calibrates Points-to-Double-Odds (PDO) around the actual portfolio Good:Bad
-   odds (~4:1) so CIBIL-style scores (300-900) populate all risk tiers cleanly
-   with strictly monotonic default rates.
-3. Exports a human-auditable Scorecard Points Table (exact integer points per
-   feature bin + base points).
+   reflect true portfolio default odds, with optional Isotonic calibration on the
+   validation set to minimize Brier score and ECE.
+2. Anchors Points-to-Double-Odds (PDO) around portfolio Good:Bad odds (~4:1)
+   so CIBIL-style scores (300-900) populate risk tiers with monotonic default rates.
+3. Exports an auditable additive Scorecard Points Table (bin-level points + base).
 """
 
 from pathlib import Path

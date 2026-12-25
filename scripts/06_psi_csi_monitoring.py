@@ -70,10 +70,12 @@ def main() -> None:
 
     with open(reports_dir / "05_policy_thresholds.json", "r", encoding="utf-8") as f:
         thresh_json = json.load(f)
-    rec_policy = cfg["expected_loss"]["recommended_policy"]
+    rec_policy = thresh_json.get("recommended_policy", cfg["expected_loss"]["recommended_policy"])
     rec_cfg = thresh_json["constrained_ecl_thresholds"][rec_policy]
     rec_rev = float(rec_cfg["review_threshold"])
     rec_dec = float(rec_cfg["decline_threshold"])
+    rec_pd_rev = float(rec_cfg["pd_review_threshold"])
+    rec_pd_dec = float(rec_cfg["pd_decline_threshold"])
 
     engine = ExpectedLossEngine(cfg["expected_loss"])
     loan_med = prep.train_numeric_medians_["loan_amnt"]
@@ -90,7 +92,9 @@ def main() -> None:
     df_all["xgb_cal_pd"] = calibrator.predict(xgb_model.predict_proba(X_all)[:, 1])
     ead_all = df_all["loan_amnt"].fillna(loan_med).values
     df_all["ecl"] = engine.compute_ecl(df_all["xgb_cal_pd"].values, ead_all)
-    df_all["policy_dec"] = engine.apply_ecl_policy(df_all["ecl"].values, rec_rev, rec_dec)
+    df_all["policy_dec"] = engine.apply_tier_policy(
+        df_all["xgb_cal_pd"].values, df_all["ecl"].values, rec_cfg
+    )
 
     # LR Scores & calibrated PD for PSI tracking
     lr_score_tr = sc.predict_score(tr_woe[woe_feats])
@@ -233,7 +237,12 @@ def main() -> None:
     summary = {
         "n_monthly_windows": int(len(monthly_df)),
         "recommended_policy": rec_policy,
-        "policy_thresholds": {"review": rec_rev, "decline": rec_dec},
+        "policy_thresholds": {
+            "review": rec_rev,
+            "decline": rec_dec,
+            "pd_review": rec_pd_rev,
+            "pd_decline": rec_pd_dec,
+        },
         "validation_baseline": {
             "auc": round(val_auc, 4),
             "ks": round(val_ks, 4),

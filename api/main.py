@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
 from src.binning import WOEBinner
 from src.config import load_config, resolve_path
 from src.data_pipeline import FeaturePreprocessor
+from src.expected_loss import ExpectedLossEngine
 from src.explainability import AdverseActionExplainer
 from src.scorecard import CreditScorecard
 
@@ -76,6 +77,8 @@ class ScoreResponse(BaseModel):
     policy_tier: str
     review_threshold_usd: float
     decline_threshold_usd: float
+    pd_review_threshold: float
+    pd_decline_threshold: float
     decision: Literal["APPROVE", "REVIEW", "DECLINE"]
     top_reason_codes: List[ReasonCodeItem]
 
@@ -106,11 +109,13 @@ def load_scoring_bundle() -> Dict[str, object]:
 @app.get("/health")
 def health_check() -> Dict[str, object]:
     bundle = load_scoring_bundle()
-    tiers = list(bundle["thresholds"]["constrained_ecl_thresholds"].keys())
+    thresholds = bundle["thresholds"]
+    tiers = list(thresholds["constrained_ecl_thresholds"].keys())
+    rec_policy = thresholds.get("recommended_policy", CFG["expected_loss"]["recommended_policy"])
     return {
         "status": "ok",
         "service": CFG["project"]["repo_name"],
-        "recommended_policy": CFG["expected_loss"]["recommended_policy"],
+        "recommended_policy": rec_policy,
         "available_policies": tiers,
     }
 
@@ -160,7 +165,9 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
     tier_cfg = thresholds["constrained_ecl_thresholds"][payload.policy_tier]
     rev_t = float(tier_cfg["review_threshold"])
     dec_t = float(tier_cfg["decline_threshold"])
-    decision = "DECLINE" if ecl_usd >= dec_t else ("REVIEW" if ecl_usd >= rev_t else "APPROVE")
+    pd_rev_t = float(tier_cfg["pd_review_threshold"])
+    pd_dec_t = float(tier_cfg["pd_decline_threshold"])
+    decision = str(ExpectedLossEngine.apply_tier_policy([cal_xgb_pd], [ecl_usd], tier_cfg)[0])
 
     exp = explainer.explain_single(X_woe.iloc[0], credit_score, decision)
     reasons = [
@@ -181,6 +188,8 @@ def score_application(payload: LoanApplication) -> ScoreResponse:
         policy_tier=payload.policy_tier,
         review_threshold_usd=rev_t,
         decline_threshold_usd=dec_t,
+        pd_review_threshold=pd_rev_t,
+        pd_decline_threshold=pd_dec_t,
         decision=decision,
         top_reason_codes=reasons,
     )
