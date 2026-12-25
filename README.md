@@ -22,6 +22,8 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 | **LR Scorecard (Calibrated)** | 6 WOE | 0.232 | 0.662 | 0.0039 |
 | **XGBoost Challenger (Isotonic, Monotonic)** | 8 clean | **0.252** | **0.675** | 0.0050 |
 
+> **Overfitting check (KS, Train / Validation / 2017 OOT):** Scorecard `0.217 / 0.225 / 0.232`; XGBoost `0.236 / 0.236 / 0.252`. Performance does not drop on newer loans.
+
 ### Policies at Assumed 20% Lifetime Margin & 60% LGD (2017 Mature OOT)
 
 | Policy | Approval % | Approved Bad Rate | Expected Savings | Actual Savings |
