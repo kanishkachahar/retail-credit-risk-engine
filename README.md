@@ -32,7 +32,7 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 | **XGB-Cutoff** (Top-15% Benchmark) | 85.3% | 19.9% | `$65M` | `$62M` |
 | **Balanced ★** (2D PD + ECL Tier) | **76.2%** | **18.9%** | **`$68M`** | **`$62M`** |
 
-> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy (`Balanced` edges `XGB-Cutoff` by `+$0.2M` on 2017 Mature OOT actual savings, `$62.3M vs. $62.1M`, while `XGB-Cutoff` leads on Full OOT; see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
+> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy. By design of its ECL cap, `Balanced` lowers maximum single-loan expected loss (`$4,421` vs. `$8,067` for an equally strict PD-only cutoff and `$8,862` for `XGB-Cutoff`) at a cost of `~$3M` in 2017 actual savings versus the volume-matched PD-only cutoff; its `$0.2M` difference vs. `XGB-Cutoff` (`95%` paired bootstrap CI `[-$2.2M, +$2.4M]`) is a tie (see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 
 ---
 
@@ -110,7 +110,7 @@ retail-credit-risk-engine/
 
 ## Limitations
 
-- **Finished Loans Only:** The dataset contains only closed loans (`Fully Paid` or `Charged Off`), causing severe right-censoring in 2018 (observed default falls near `1%`) and possible partial immaturity in 2017 and Validation; true live-portfolio calibration cannot be confirmed.
+- **Finished Loans Only & Point-in-Time Caveat:** The dataset contains only closed loans (`Fully Paid` or `Charged Off`), causing severe right-censoring in 2018 (observed default falls near `1%`) and possible partial immaturity in 2017 and Validation; true live-portfolio calibration cannot be confirmed. In addition, training uses final loan outcomes that were not all known at the `2016-04` training cutoff date, so this is not a true point-in-time backtest.
 - **Assumed LGD (60%) & Lifetime Margin (20%):** The extract lacks recoveries, interest rates, and loan terms, so LGD and net margin are explicit assumptions (break-even sensitivity is reported in [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 - **No Modelled Benefit for `REVIEW`:** `review_recovery_eff = 0.0`, so manual review incurs a `$50` operational cost without crediting unverified loss reduction.
 - **No Reject Inference:** Models are trained only on approved historical Lending Club loans without parceling or augmentation for rejected applicants.

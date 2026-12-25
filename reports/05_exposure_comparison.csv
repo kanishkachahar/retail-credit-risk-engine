@@ -1,0 +1,4 @@
+policy,non_decline_pct,n_non_declined,principal_M,p95_ecl_usd,p99_ecl_usd,max_ecl_usd,expected_savings_M,actual_savings_M
+XGB-Cutoff,85.32,124554,1636.41,5024.66,6764.17,8861.54,65.33,62.09
+PD-Only (Matched Volume),83.38,121723,1583.96,4823.68,6483.82,8066.99,69.67,65.38
+Balanced (Approve + Review),82.33,120191,1404.74,3695.61,4255.96,4421.21,68.45,62.26

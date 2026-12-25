@@ -21,7 +21,7 @@ Detailed technical documentation and full audit tables supporting the [Retail Cr
 | **OOT Test (15%)** | `2017-02` to `2018-12` | 202,153 | 42,674 | 21.11% | Held out from training and tuning |
 | *— Mature OOT (Main View)* | *`2017-02` to `2017-12`* | *145,993* | *33,828* | *23.17%* | *Excludes immature 2018 right-censored loans* |
 
-- **Split Granularity & Validation Reuse:** Rows are sorted chronologically by month (`issue_d`), so boundary months (`2016-04` and `2017-02`) appear in two adjacent splits. Validation (`2016-04` to `2017-02`) is reused for XGBoost early stopping, Isotonic calibration, threshold fitting, and operational tier selection.
+- **Split Granularity, Point-in-Time Caveat & Validation Reuse:** Rows are sorted chronologically by month (`issue_d`), so boundary months (`2016-04` and `2017-02`) appear in two adjacent splits. Training uses final settled loan outcomes that were not all known at the `2016-04` training cutoff date, so this is a chronological origination split rather than a true point-in-time backtest. Validation (`2016-04` to `2017-02`) is reused for XGBoost early stopping, Isotonic calibration, threshold fitting, and operational tier selection.
 
 ---
 
@@ -101,6 +101,19 @@ Because this dataset contains **only finished loans** (`Fully Paid` or `Charged 
 | **Growth** *(Val 81/6/13)* | 82.33% | 19.93% | `$59.4M / $54.2M` | 39.7% / 37.6% | 82.30% | 18.05% | `$83.3M / $59.5M` | 39.4% / 32.9% |
 | **Balanced ★** *(Val 74/7/19)* | **76.15%** | **18.91%** | **`$68.4M / $62.3M`** | **36.2% / 34.5%** | **76.35%** | **17.10%** | **`$95.3M / $65.6M`** | **36.0% / 30.3%** |
 | **Conservative** *(Val 68/11/21)* | 70.16% | 18.02% | `$71.8M / $66.0M` | 36.2% / 34.7% | 70.56% | 16.27% | `$99.5M / $69.5M` | 35.9% / 30.5% |
+
+### Single-Borrower Exposure Trade-Off & Paired Bootstrap CI (`scripts/exposure_analysis.py` → `reports/05_exposure_comparison.csv`, 2017 Mature OOT)
+
+Comparing `Balanced` (all non-declined loans: `76.15%` auto-approved + `6.18%` manual review = `82.33%`) against `XGB-Cutoff` and a Validation-calibrated PD-only cutoff matched to `Balanced`'s Validation non-decline rate (`PD < 34.44%`):
+
+| Policy (2017 Mature OOT, `N = 145,993`) | Non-Declined % | Principal (`$M`) | P95 ECL (`$`) | P99 ECL (`$`) | Max ECL (`$`) | Actual Savings (`$M`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **XGB-Cutoff** (Top-15% Benchmark) | 85.32% | `$1,636.4M` | `$5,025` | `$6,764` | `$8,862` | `$62.09M` |
+| **PD-Only (Matched Volume)** | 83.38% | `$1,584.0M` | `$4,824` | `$6,484` | `$8,067` | **`$65.38M`** |
+| **Balanced (Approve + Review)** | 82.33% | `$1,404.7M` | **`$3,696`** | **`$4,256`** | **`$4,421`** | `$62.26M` |
+
+- **Exposure Trade-Off (By Design):** `Balanced`'s `$4,421.70` ECL decline cap roughly halves maximum single-loan expected loss (`$4,421` vs. `$8,067` for volume-matched PD-only and `$8,862` for `XGB-Cutoff`) and cuts 99th-percentile ECL by a third, at a cost of **`$3.1M`** in 2017 actual savings compared with an equally strict PD-only cutoff (`$62.26M` vs. `$65.38M`).
+- **Paired Bootstrap 95% CI (1,000 resamples, `Balanced − XGB-Cutoff` actual savings on 2017 Mature OOT):** **`+$0.17M`**, 95% CI **`[-$2.17M, +$2.35M]`** — confirming the two policies are statistically tied on 2017 actual savings.
 
 ### Margin Sensitivity — 2017 Mature OOT (`reports/05_margin_sensitivity_mature.csv`, Exp / Act `$M`)
 
