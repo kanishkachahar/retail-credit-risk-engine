@@ -120,13 +120,15 @@ def run_ablation(cfg: dict) -> pd.DataFrame:
         ("4. Without both (no addr_state, spw=1.0)", False, 1.0),
     ]
 
+    mc_map = xgb_cfg.get("monotone_constraints", {})
     rows = []
     for name, include_state, spw in variants:
         data = prepared[include_state]
         X_tr, X_va, X_te_m = data["X_tr"], data["X_va"], data["X_te_m"]
         y_tr, y_va, y_te_m = data["y_tr"], data["y_va"], data["y_te_m"]
+        mc_tuple = tuple(int(mc_map.get(c, 0)) for c in X_tr.columns)
 
-        print(f"\nRunning {name} ({X_tr.shape[1]} features, spw={spw}) ...")
+        print(f"\nRunning {name} ({X_tr.shape[1]} features, spw={spw}, mc={mc_tuple}) ...")
         model = xgb.XGBClassifier(
             n_estimators=int(xgb_cfg["n_estimators"]),
             max_depth=int(xgb_cfg["max_depth"]),
@@ -136,6 +138,7 @@ def run_ablation(cfg: dict) -> pd.DataFrame:
             min_child_weight=float(xgb_cfg.get("min_child_weight", 20)),
             reg_lambda=float(xgb_cfg.get("reg_lambda", 2.0)),
             scale_pos_weight=spw,
+            monotone_constraints=mc_tuple,
             eval_metric="auc",
             early_stopping_rounds=int(xgb_cfg["early_stopping_rounds"]),
             tree_method="hist",

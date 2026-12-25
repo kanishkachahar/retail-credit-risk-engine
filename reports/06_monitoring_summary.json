@@ -5,39 +5,39 @@
   "full_oot_rows": 202153,
   "recommended_policy": "Balanced",
   "policy_thresholds": {
-    "review": 3767.42,
-    "decline": 4390.81,
-    "pd_review": 0.358883261680603,
-    "pd_decline": 0.3888426423072815
+    "review": 3753.17,
+    "decline": 4421.7,
+    "pd_review": 0.37106919288635254,
+    "pd_decline": 0.40531420707702637
   },
   "validation_baseline": {
-    "auc": 0.6671,
-    "ks": 0.2367,
-    "approve_pct": 74.93
+    "auc": 0.6664,
+    "ks": 0.2362,
+    "approve_pct": 74.38
   },
   "psi_train_to_test": {
-    "XGB Calibrated PD": 0.0309,
-    "Expected Credit Loss (ECL)": 0.0515,
+    "XGB Calibrated PD": 0.0372,
+    "Expected Credit Loss (ECL)": 0.0524,
     "LR Scorecard Score (300-900)": 0.0712
   },
-  "total_alerts": 235,
-  "red_alerts": 52,
-  "amber_alerts": 183,
+  "total_alerts": 243,
+  "red_alerts": 57,
+  "amber_alerts": 186,
   "alerts_by_split": {
     "Train (2007-2011)": {
-      "red": 49,
+      "red": 54,
       "amber": 98,
-      "total": 147
+      "total": 152
     },
     "Train (2012-2016)": {
       "red": 0,
-      "amber": 63,
-      "total": 63
+      "amber": 64,
+      "total": 64
     },
     "Train (Total)": {
-      "red": 49,
-      "amber": 161,
-      "total": 210
+      "red": 54,
+      "amber": 162,
+      "total": 216
     },
     "Validation (2016-2017)": {
       "red": 0,
@@ -51,13 +51,13 @@
     },
     "OOT Test (2018 Immature)": {
       "red": 3,
-      "amber": 22,
-      "total": 25
+      "amber": 24,
+      "total": 27
     },
     "OOT Test (Total)": {
       "red": 3,
-      "amber": 22,
-      "total": 25
+      "amber": 24,
+      "total": 27
     }
   }
 }

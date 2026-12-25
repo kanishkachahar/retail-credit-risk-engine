@@ -1,9 +1,9 @@
 feature,encoded_col,mean_abs_shap,rank_shap
-fico_n,fico_n,0.3359,1
-loan_to_revenue,loan_to_revenue,0.2453,2
-dti_n,dti_n,0.1823,3
-purpose,purpose_enc,0.1195,4
-home_ownership_n,home_ownership_n_enc,0.116,5
-loan_amnt,loan_amnt,0.1102,6
-emp_length,emp_length_enc,0.0446,7
-revenue,revenue,0.0342,8
+fico_n,fico_n,0.35,1
+loan_to_revenue,loan_to_revenue,0.2532,2
+dti_n,dti_n,0.1871,3
+loan_amnt,loan_amnt,0.1303,4
+purpose,purpose_enc,0.1248,5
+home_ownership_n,home_ownership_n_enc,0.1134,6
+revenue,revenue,0.0435,7
+emp_length,emp_length_enc,0.0432,8

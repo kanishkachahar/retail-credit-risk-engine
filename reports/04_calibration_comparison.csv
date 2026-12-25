@@ -1,4 +1,4 @@
 model,split,n,actual_default_rate,mean_pred_pd,ks,ks_rating,gini,roc_auc,pr_auc,brier,naive_brier,ece
-Raw XGBoost (uncalibrated),OOT Test,202153,0.2111,0.1728,0.2591,Fair,0.3596,0.6798,0.3491,0.157,0.1665,0.0383
-XGBoost + Isotonic,OOT Test,202153,0.2111,0.2327,0.2576,Fair,0.3592,0.6796,0.3449,0.1558,0.1665,0.0216
-XGBoost + Platt Sigmoid,OOT Test,202153,0.2111,0.233,0.2591,Fair,0.3596,0.6798,0.3491,0.1558,0.1665,0.0219
+Raw XGBoost (uncalibrated),OOT Test,202153,0.2111,0.1714,0.2566,Fair,0.3558,0.6779,0.3477,0.1573,0.1665,0.0398
+XGBoost + Isotonic,OOT Test,202153,0.2111,0.232,0.2564,Fair,0.3557,0.6779,0.3438,0.156,0.1665,0.0209
+XGBoost + Platt Sigmoid,OOT Test,202153,0.2111,0.2326,0.2566,Fair,0.3558,0.6779,0.3477,0.156,0.1665,0.0215

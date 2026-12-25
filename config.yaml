@@ -122,6 +122,12 @@ xgboost:
   min_child_weight: 20
   reg_lambda: 2.0
   scale_pos_weight: 1.0             # Ablation confirmed spw=4.35 adds no ranking lift while inflating raw PDs
+  monotone_constraints:
+    fico_n: -1                      # Higher FICO never increases PD
+    revenue: -1                     # Higher annual income never increases PD
+    dti_n: 1                        # Higher DTI never decreases PD
+    loan_amnt: 1                    # Larger loan principal never decreases PD
+    loan_to_revenue: 1              # Higher loan-to-income ratio never decreases PD
   early_stopping_rounds: 30
   random_state: 42
   calibration_method: "isotonic"    # Isotonic vs Sigmoid compared on Validation

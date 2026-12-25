@@ -359,3 +359,77 @@ def test_shared_model_scope_validation_and_override():
     assert (d2, t2, r2) == ("REVIEW", "PD", None)
     d3, t3, r3 = apply_scope_override("DECLINE", "ECL", 18000, 10000, scope_cfg)
     assert (d3, t3, r3) == ("DECLINE", "ECL", None)
+
+
+def _assert_xgb_monotonicity_on_df(df: pd.DataFrame, tol: float = 1e-6) -> None:
+    """
+    Verify on the saved calibrated XGBoost model that improving any constrained numeric
+    feature individually (income +10%, FICO +10, DTI -10%, loan -10%) NEVER increases
+    predicted PD beyond floating-point tolerance.
+    """
+    import joblib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    prep = FeaturePreprocessor.load(root / "models" / "feature_preprocessor.pkl")
+    bundle = joblib.load(root / "models" / "xgboost_challenger_calibrated.pkl")
+    model, calibrator = bundle["xgb_model"], bundle["calibrator"]
+
+    def predict_cal(frame: pd.DataFrame) -> np.ndarray:
+        raw = model.predict_proba(prep.transform_for_xgb(frame))[:, 1]
+        return np.asarray(calibrator.predict(raw), dtype=float)
+
+    base_pd = predict_cal(df)
+
+    # 1. Income +10%
+    df_inc = df.copy()
+    df_inc["revenue"] = df_inc["revenue"] * 1.10
+    assert (predict_cal(df_inc) <= base_pd + tol).all(), "Increasing income by 10% increased calibrated PD!"
+
+    # 2. FICO +10
+    df_fico = df.copy()
+    df_fico["fico_n"] = (df_fico["fico_n"] + 10.0).clip(upper=850.0)
+    assert (predict_cal(df_fico) <= base_pd + tol).all(), "Increasing FICO by 10 increased calibrated PD!"
+
+    # 3. DTI -10%
+    df_dti = df.copy()
+    df_dti["dti_n"] = df_dti["dti_n"] * 0.90
+    assert (predict_cal(df_dti) <= base_pd + tol).all(), "Reducing DTI by 10% increased calibrated PD!"
+
+    # 4. Loan amount -10%
+    df_loan = df.copy()
+    df_loan["loan_amnt"] = df_loan["loan_amnt"] * 0.90
+    assert (predict_cal(df_loan) <= base_pd + tol).all(), "Reducing loan amount by 10% increased calibrated PD!"
+
+
+def test_saved_xgb_monotonicity_10k_synthetic():
+    """Always-run monotonicity test on 10,000 synthetic in-scope loans against saved XGBoost model."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    prep = FeaturePreprocessor.load(root / "models" / "feature_preprocessor.pkl")
+    rng = np.random.default_rng(123)
+    n = 10_000
+    df = pd.DataFrame(
+        {
+            "fico_n": rng.uniform(660.0, 840.0, size=n),
+            "dti_n": rng.uniform(1.0, 45.0, size=n),
+            "loan_amnt": rng.uniform(500.0, 40_000.0, size=n),
+            "revenue": rng.uniform(10_000.0, 250_000.0, size=n),
+            "home_ownership_n": rng.choice(prep.cat_vocab_["home_ownership_n"], size=n),
+            "emp_length": rng.choice(prep.cat_vocab_["emp_length"], size=n),
+            "purpose": rng.choice(prep.cat_vocab_["purpose"], size=n),
+        }
+    )
+    _assert_xgb_monotonicity_on_df(df)
+
+
+def test_saved_xgb_monotonicity_10k_real_oot_loans():
+    """Monotonicity test on 10,000 real OOT loans (skipped cleanly when data/processed/test.csv is absent)."""
+    from pathlib import Path
+
+    test_csv = Path(__file__).resolve().parent.parent / "data" / "processed" / "test.csv"
+    if not test_csv.exists():
+        pytest.skip("data/processed/test.csv not found; run `python run_pipeline.py` to test on 10,000 real OOT loans.")
+    df_real = pd.read_csv(test_csv, low_memory=False).sample(n=10_000, random_state=42).reset_index(drop=True)
+    _assert_xgb_monotonicity_on_df(df_real)

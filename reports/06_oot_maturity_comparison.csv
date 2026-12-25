@@ -1,5 +1,5 @@
 oot_view,model,n_loans,default_rate_pct,mean_pred_pd_pct,ks,roc_auc,gini,brier,ece
 Mature OOT (<= 2017-12) [Main View],LR Scorecard (Calibrated),145993,23.17,23.4,0.2316,0.6622,0.3245,0.1675,0.0039
-Mature OOT (<= 2017-12) [Main View],XGBoost Challenger (Isotonic),145993,23.17,23.7,0.2531,0.6768,0.3536,0.1656,0.0055
+Mature OOT (<= 2017-12) [Main View],XGBoost Challenger (Isotonic),145993,23.17,23.62,0.2515,0.6754,0.3509,0.1658,0.005
 Full OOT (2017-02 to 2018-12),LR Scorecard (Calibrated),202153,21.11,22.87,0.2338,0.6625,0.3249,0.1577,0.0177
-Full OOT (2017-02 to 2018-12),XGBoost Challenger (Isotonic),202153,21.11,23.27,0.2576,0.6796,0.3592,0.1558,0.0216
+Full OOT (2017-02 to 2018-12),XGBoost Challenger (Isotonic),202153,21.11,23.2,0.2564,0.6779,0.3557,0.156,0.0209

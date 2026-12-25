@@ -1,6 +1,6 @@
 case_profile,row_index,actual_default,fico_n,dti_n,loan_amnt,revenue,loan_to_revenue,lr_score,pd_xgb_cal,ecl_usd,policy_decision,decision_trigger,adverse_reason_codes
-PD-Only Decline,34,0,662.0,22.56,10000.0,40000.0,0.25,592,0.4692,2815.45,DECLINE,PD,fico_n (SHAP +0.426) | emp_length (SHAP +0.255) | home_ownership_n (SHAP +0.135)
-ECL-Only Decline,5,1,677.0,28.97,19350.0,90466.0,0.214,624,0.3831,4447.84,DECLINE,ECL,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | dti_n (SHAP +0.260) | fico_n (SHAP +0.238)
-PD + ECL Decline,8,0,662.0,17.28,15800.0,41600.0,0.38,584,0.4692,4448.42,DECLINE,BOTH,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | fico_n (SHAP +0.455) | loan_to_revenue (SHAP +0.443)
-Borderline Review,7,0,697.0,18.44,25600.0,120000.0,0.213,643,0.2743,4212.66,REVIEW,ECL,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | home_ownership_n (SHAP +0.139)
-Low-Risk Approve,1,0,707.0,11.04,11000.0,79000.0,0.139,728,0.1067,704.38,APPROVE,NONE,None (Approved)
+PD-Only Decline,8,0,662.0,17.28,15800.0,41600.0,0.38,584,0.4489,4255.8,DECLINE,PD,fico_n (SHAP +0.475) | loan_to_revenue (SHAP +0.411) | loan_amnt (SHAP +0.083)
+ECL-Only Decline,6,0,707.0,19.75,35000.0,130000.0,0.269,675,0.2432,5106.46,DECLINE,ECL,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | loan_to_revenue (SHAP +0.100)
+PD + ECL Decline,16,1,672.0,28.44,35000.0,73000.0,0.479,570,0.4759,9993.1,DECLINE,BOTH,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | loan_to_revenue (SHAP +0.482) | fico_n (SHAP +0.312)
+Borderline Review,5,1,677.0,28.97,19350.0,90466.0,0.214,624,0.3711,4308.11,REVIEW,BOTH,ecl_exposure_limit (Loan size / expected credit loss exceeds exposure limit) | fico_n (SHAP +0.246) | dti_n (SHAP +0.231)
+Low-Risk Approve,3,0,782.0,28.79,8250.0,80000.0,0.103,796,0.0458,226.78,APPROVE,NONE,None (Approved)

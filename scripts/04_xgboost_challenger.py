@@ -81,10 +81,12 @@ def main() -> None:
     y_te = df_test[target].values
 
     scale_pos_weight = float(xgb_cfg.get("scale_pos_weight", 1.0))
+    mc_map = xgb_cfg.get("monotone_constraints", {})
+    mc_tuple = tuple(int(mc_map.get(c, 0)) for c in X_tr.columns)
     print(f"Training features ({X_tr.shape[1]}): {list(X_tr.columns)}")
-    print(f"scale_pos_weight = {scale_pos_weight} (ablation confirmed no ranking gain from class reweighting)")
+    print(f"scale_pos_weight = {scale_pos_weight} | monotone_constraints = {mc_tuple}")
 
-    # 1. Train XGBoost Challenger with early stopping on Validation AUC
+    # 1. Train XGBoost Challenger with monotonic constraints & early stopping on Validation AUC
     xgb_model = xgb.XGBClassifier(
         n_estimators=int(xgb_cfg["n_estimators"]),
         max_depth=int(xgb_cfg["max_depth"]),
@@ -94,6 +96,7 @@ def main() -> None:
         min_child_weight=float(xgb_cfg.get("min_child_weight", 20)),
         reg_lambda=float(xgb_cfg.get("reg_lambda", 2.0)),
         scale_pos_weight=scale_pos_weight,
+        monotone_constraints=mc_tuple,
         eval_metric="auc",
         early_stopping_rounds=int(xgb_cfg["early_stopping_rounds"]),
         tree_method="hist",
@@ -132,6 +135,7 @@ def main() -> None:
         "method": best_method,
         "feature_names": list(X_tr.columns),
         "scale_pos_weight": scale_pos_weight,
+        "monotone_constraints": dict(mc_map),
     }
     joblib.dump(cal_bundle, models_dir / "xgboost_challenger_calibrated.pkl")
     print(f"\nSelected calibrator (lowest Validation Brier): {best_method}")

@@ -20,17 +20,17 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 | Model | Features | KS | ROC-AUC | ECE |
 |---|---:|---:|---:|---:|
 | **LR Scorecard (Calibrated)** | 6 WOE | 0.232 | 0.662 | 0.0039 |
-| **XGBoost Challenger (Isotonic)** | 8 clean | **0.253** | **0.677** | 0.0055 |
+| **XGBoost Challenger (Isotonic, Monotonic)** | 8 clean | **0.252** | **0.675** | 0.0050 |
 
 ### Policies at Assumed 20% Lifetime Margin & 60% LGD (2017 Mature OOT)
 
 | Policy | Approval % | Approved Bad Rate | Expected Savings | Actual Savings |
 |---|---:|---:|---:|---:|
 | **Approve-All** (Baseline) | 100.0% | 23.2% | `$0M` | `$0M` |
-| **XGB-Cutoff** (Top-15% Benchmark) | 85.8% | 20.0% | `$64M` | `$60M` |
-| **Balanced ★** (2D PD + ECL Tier) | **76.3%** | **19.0%** | **`$69M`** | **`$63M`** |
+| **XGB-Cutoff** (Top-15% Benchmark) | 85.3% | 19.9% | `$65M` | `$62M` |
+| **Balanced ★** (2D PD + ECL Tier) | **76.2%** | **18.9%** | **`$68M`** | **`$62M`** |
 
-> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy (see [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for `Unconstrained`, Full OOT, and break-even margins).
+> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy (`Balanced` edges `XGB-Cutoff` by `+$0.2M` on 2017 Mature OOT actual savings, `$62.3M vs. $62.1M`, while `XGB-Cutoff` leads on Full OOT; see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 
 ---
 
@@ -46,7 +46,7 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 ### 3. Policy Savings by Assumed Margin — 2017 Mature OOT (`2017-02` to `2017-12`, `N = 145,993`)
 ![Savings by Margin](reports/05_savings_by_margin.png)
-*Assumes LGD = 60% and lifetime margin 10%–35%. `Balanced` leads `XGB-Cutoff` at 20% margin on 2017 Mature OOT (`$63M` vs. `$60M` actual) and breaks even at 34.5% actual margin.*
+*Assumes LGD = 60% and lifetime margin 10%–35%. At 20% margin on 2017 Mature OOT, `Balanced` (`$62.3M`) and `XGB-Cutoff` (`$62.1M`) are nearly tied on actual savings, and `Balanced` breaks even at 34.5% actual margin.*
 
 ### 4. Global TreeSHAP Feature Importance — Stratified Sample of `5,000` Full OOT Loans (`2,500` defaults, `2,500` repaid)
 ![SHAP Importance](reports/07_shap_bar.png)
@@ -56,10 +56,10 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 ## How It Works
 
-1. **Leakage Audit & OOT Split (`01`):** Drops ID/text fields (`id`, `zip_code`, `title`, `desc`), excludes `experience_c` (near-constant) and `addr_state` (removed on fair-lending grounds after an earlier audit found it in the top-3 drivers for `13.8%` of adverse cases, at a `~0.007` 2017 OOT KS cost), imputes `38` sentinel `dti_n == 999` values using the Train median (`17.60`), and splits `70/15/15` sorted by month (`issue_d`; boundary months `2016-04` and `2017-02` appear in two splits).
-2. **Champion & Challenger (`02`–`04`):** Fits a Train-only WOE/IV Logistic Scorecard (300–900 PDO scale) alongside an 8-feature XGBoost Challenger (`scale_pos_weight = 1.0`, Isotonic calibration fit on Validation).
+1. **Leakage Audit & OOT Split (`01`):** Drops ID/text fields (`id`, `zip_code`, `title`, `desc`), excludes `experience_c` (near-constant) and `addr_state` (removed on fair-lending grounds after an earlier pre-removal model audit found it in the top-3 drivers for `13.8%` of adverse cases, at a `~0.008` 2017 OOT KS cost), imputes `38` sentinel `dti_n == 999` values using the Train median (`17.60`), and splits `70/15/15` sorted by month (`issue_d`; boundary months `2016-04` and `2017-02` appear in two splits).
+2. **Champion & Challenger (`02`–`04`):** Fits a Train-only WOE/IV Logistic Scorecard (300–900 PDO scale) alongside an 8-feature XGBoost Challenger (`scale_pos_weight = 1.0`, Isotonic calibration on Validation) with monotonic constraints (`fico_n -1, revenue -1, dti_n +1, loan_amnt +1, loan_to_revenue +1`) so improving any numeric risk factor never increases PD (cost: `-0.0005` Validation KS, `-0.0016` 2017 OOT KS; constraints apply to XGBoost only—the separate LR Scorecard's `loan_amnt` bins still have 4 reversals and do not make the decision).
 3. **2D Underwriting Policy (`05`):** Applies the stricter of Validation-frozen PD and ECL cutoffs in one shared function (`src/expected_loss.py`) across `Growth`, `Balanced`, and `Conservative` tiers.
-4. **Monitoring & Explainability (`06`–`07`):** Tracks PSI/CSI and 139 monthly cohorts (`235` alerts: `210` in Train, `0` in Validation/2017 OOT, `25` in immature 2018 OOT), and generates decision-aligned TreeSHAP + exposure-limit reason codes (`min_shap_log_odds = 0.05`, no hidden features, `[]` for `APPROVE`).
+4. **Monitoring & Explainability (`06`–`07`):** Tracks PSI/CSI and 139 monthly cohorts (`243` alerts: `216` in Train, `0` in Validation/2017 OOT, `27` in immature 2018 OOT), and generates decision-aligned TreeSHAP + exposure-limit reason codes (`min_shap_log_odds = 0.05`, no hidden features, `[]` for `APPROVE`).
 5. **Serving & Scope Guardrails (`api/`, `app/`):** FastAPI `/score` microservice and 6-tab Streamlit dashboard share model-scope checks (HTTP `422 "outside model scope"` for `FICO < 660`, `income < $10,000`, `loan < $500` or `> $40,000`, or unknown categories; `loan > 0.6 × income` escalates `APPROVE → REVIEW` with trigger `SCOPE`) plus PD/LGD scenario analysis.
 
 ```text
@@ -71,7 +71,7 @@ retail-credit-risk-engine/
 ├── api/ & app/              # FastAPI /score microservice & 6-tab Streamlit dashboard
 ├── models/ & reports/       # Frozen artifacts, CSV audit tables & charts
 ├── docs/METHODOLOGY.md      # Full ablation, maturity, margin/LGD & monitoring audit tables
-└── tests/                   # 13 unit & FastAPI integration tests
+└── tests/                   # 18 unit & FastAPI integration tests
 ```
 
 ---
@@ -91,7 +91,7 @@ retail-credit-risk-engine/
    ```
 3. **Run tests, API, and dashboard (uses committed `models/` and `reports/`):**
    ```bash
-   pytest -v                              # Run 13 unit & FastAPI integration tests
+   pytest -v                              # Run 18 unit & FastAPI integration tests
    uvicorn api.main:app --reload          # Real-time /score API (http://localhost:8000/docs)
    streamlit run app/app.py               # 6-tab dashboard (http://localhost:8501)
    ```
@@ -113,7 +113,7 @@ retail-credit-risk-engine/
 - **No Modelled Benefit for `REVIEW`:** `review_recovery_eff = 0.0`, so manual review incurs a `$50` operational cost without crediting unverified loss reduction.
 - **No Reject Inference:** Models are trained only on approved historical Lending Club loans without parceling or augmentation for rejected applicants.
 - **Validation Reuse & Scope Checks:** Validation is used for early stopping, calibration, thresholds, and policy selection; live API/dashboard model-scope checks (`FICO >= 660`, `income >= $10,000`, `loan $500–$40,000`, `loan > 0.6 × income → REVIEW`) are not included in the historical backtests.
-- **Model Disagreement on Extreme Profiles:** On 2017 Mature OOT, calibrated XGBoost and LR Scorecard PDs differ by `> 15 pp` on `1,429` loans (`0.98%`, actual default rate `42.4%`); in `1,394` cases where XGBoost was higher, XGBoost (`41%`) was much closer to actual default (`43%`) than the scorecard (`22%`), while the remaining `35` cases are too small to conclude which model is better.
+- **Model Disagreement on Extreme Profiles:** On 2017 Mature OOT, calibrated XGBoost and LR Scorecard PDs differ by `> 15 pp` on `1,105` loans (`0.76%`, actual default rate `45.3%`); in `1,104` cases where XGBoost was higher, XGBoost (`44%`) was much closer to actual default (`45%`) than the scorecard (`25%`), while only `1` loan had the scorecard `> 15 pp` higher.
 
 ---
 

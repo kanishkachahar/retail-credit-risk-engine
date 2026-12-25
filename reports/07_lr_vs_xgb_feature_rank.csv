@@ -1,9 +1,9 @@
 feature,mean_abs_shap,rank_shap,iv,rank_iv
-fico_n,0.3359,1,0.1232,1
-loan_to_revenue,0.2453,2,0.1219,2
-dti_n,0.1823,3,0.0772,3
-purpose,0.1195,4,0.0147,7
-home_ownership_n,0.116,5,0.0223,6
-loan_amnt,0.1102,6,0.0349,4
-emp_length,0.0446,7,0.0072,8
-revenue,0.0342,8,0.0303,5
+fico_n,0.35,1,0.1232,1
+loan_to_revenue,0.2532,2,0.1219,2
+dti_n,0.1871,3,0.0772,3
+loan_amnt,0.1303,4,0.0349,4
+purpose,0.1248,5,0.0147,7
+home_ownership_n,0.1134,6,0.0223,6
+revenue,0.0435,7,0.0303,5
+emp_length,0.0432,8,0.0072,8
