@@ -1,8 +1,8 @@
 """
-Master End-to-End Pipeline Runner for Credit Risk Scorecard Project.
+Master End-to-End Pipeline Runner for Retail Credit Risk & Underwriting Engine.
 
-Executes all 7 modeling, calibration, policy, monitoring, and explainability
-stages sequentially in a single reproducible command:
+Executes all 7 core modeling stages (01–07) plus 2 post-pipeline reporting/chart
+scripts (exposure_analysis.py and make_readme_charts.py) in a single command:
     .venv/bin/python run_pipeline.py
 """
 
@@ -23,6 +23,8 @@ STAGES = [
     "scripts/05_expected_loss_decision.py",
     "scripts/06_psi_csi_monitoring.py",
     "scripts/07_explainability_and_reason_codes.py",
+    "scripts/exposure_analysis.py",
+    "scripts/make_readme_charts.py",
 ]
 
 
@@ -41,7 +43,7 @@ def main() -> None:
     t0 = time.time()
     env = _build_env()
     print("=" * 72)
-    print("RUNNING FULL 7-STAGE CREDIT RISK SCORECARD PIPELINE")
+    print("RUNNING 7 CORE PIPELINE STAGES + 2 REPORTING/CHART SCRIPTS")
     print("=" * 72)
 
     for script in STAGES:
@@ -54,7 +56,7 @@ def main() -> None:
         print(f"<<< Completed {script} in {time.time() - s0:.1f}s")
 
     print("\n" + "=" * 72)
-    print(f"ALL 7 STAGES COMPLETED SUCCESSFULLY in {time.time() - t0:.1f}s")
+    print(f"ALL 7 CORE STAGES + 2 REPORTING SCRIPTS COMPLETED in {time.time() - t0:.1f}s")
     print("=" * 72)
 
 

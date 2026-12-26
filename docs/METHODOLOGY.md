@@ -87,12 +87,12 @@ Because this dataset contains **only finished loans** (`Fully Paid` or `Charged 
   - **Balanced ★ Cutoffs (Val 74/7/19):** `ECL Review ≥ $3,753.17`, `ECL Decline ≥ $4,421.70`, `PD Review ≥ 37.11%`, `PD Decline ≥ 40.53%`.
 - **Assumptions (`config.yaml`):** `LGD = 60%`, `assumed_lifetime_margin = 20%` on repaid principal (dataset has no `int_rate` or `term`), `review_cost = $50/case`, and `review_recovery_eff = 0.0` (**`REVIEW` has no modelled loss-reduction benefit**). Expected cost uses `(1 - PD) × loan × margin`; backtested cost uses actual default outcomes.
 - **Economic Framing:** With margin proportional to loan size, loan amount cancels out so the profit-optimal rule is a **pure PD cutoff** `margin / (margin + LGD) = 25.00%` (`Unconstrained`). `Balanced` was selected on Validation only among the three operational tiers (`Growth`, `Balanced`, `Conservative`) with a `>= 70%` approval floor as a **choice to limit large exposures**, not as the most profitable policy.
-- **Period Dependence:** Which policy achieves higher actual savings depends on the evaluation period. At 20% assumed margin, **`Balanced` narrowly leads `XGB-Cutoff` on 2017 Mature OOT (`$62.3M vs. $62.1M`)**, whereas **`XGB-Cutoff` leads `Balanced` on Full OOT (`$70.2M vs. $65.6M`)** because immature 2018 originations have artificially low observed defaults (which rewards higher approval volume ex-post).
+- **Period Dependence:** Which policy achieves higher backtested savings depends on the evaluation period. At 20% assumed margin, **`Balanced` (`$62.3M`) and `XGB-Cutoff` (`$62.1M`) show insufficient evidence of a difference at the 5% level on 2017 Mature OOT**, whereas **`XGB-Cutoff` leads `Balanced` on Full OOT (`$70.2M vs. $65.6M`)** because immature 2018 originations have artificially low observed defaults (which rewards higher approval volume ex-post).
 - **Live Model-Scope Checks (Not in Backtests):** The live FastAPI `/score` service and Streamlit dashboard share a scope-check layer (`src/expected_loss.py`: `FICO < 660`, `income < $10,000`, `loan < $500` or `> $40,000`, or non-finite values rejected with HTTP `422 "outside model scope"`; `loan > 0.6 × income` escalates `APPROVE → REVIEW` with `trigger = "SCOPE"` while leaving `REVIEW` and `DECLINE` unchanged). Historical OOT backtests below do **not** apply these live scope checks: across Full OOT, **`982`** loans exceed `0.6 × income` and **`174`** of them (approved by `Balanced`) would move to `REVIEW`; for 2017 Mature OOT, **`36`** of **`201`** loans exceeding `0.6 × income` would move to `REVIEW`.
 
 ### Policy Comparison: Mature OOT (≤ Dec 2017) vs. Full OOT (`reports/05_policy_mature_vs_full.csv`, 20% Margin)
 
-| Policy Tier | Mature Approve % | Mature Bad Rate | Mature Exp / Act Savings | Mature Exp / Act BE% | Full Approve % | Full Bad Rate | Full Exp / Act Savings | Full Exp / Act BE% |
+| Policy Tier | Mature Approve % | Mature Bad Rate | Mature Exp / Backtested Savings | Mature Exp / Backtested BE% | Full Approve % | Full Bad Rate | Full Exp / Backtested Savings | Full Exp / Backtested BE% |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **Approve-All** | 100.00% | 23.17% | `$0 / $0` | — | 100.00% | 21.11% | `$0 / $0` | — |
 | **LR-Cutoff** | 86.39% | 20.29% | `$55.4M / $53.0M` | 44.5% / 43.1% | 87.21% | 18.52% | `$74.0M / $57.7M` | 44.8% / 38.1% |
@@ -102,22 +102,34 @@ Because this dataset contains **only finished loans** (`Fully Paid` or `Charged 
 | **Balanced ★** *(Val 74/7/19)* | **76.15%** | **18.91%** | **`$68.4M / $62.3M`** | **36.2% / 34.5%** | **76.35%** | **17.10%** | **`$95.3M / $65.6M`** | **36.0% / 30.3%** |
 | **Conservative** *(Val 68/11/21)* | 70.16% | 18.02% | `$71.8M / $66.0M` | 36.2% / 34.7% | 70.56% | 16.27% | `$99.5M / $69.5M` | 35.9% / 30.5% |
 
-### Single-Borrower Exposure Trade-Off & Paired Bootstrap CI (`scripts/exposure_analysis.py` → `reports/05_exposure_comparison.csv`, 2017 Mature OOT)
+### Single-Borrower Exposure Trade-Off & Paired Bootstrap CIs (`scripts/exposure_analysis.py` → `reports/05_exposure_comparison.csv`, `reports/05_exposure_bootstrap.csv`, 2017 Mature OOT)
 
-Comparing `Balanced` (all non-declined loans: `76.15%` auto-approved + `6.18%` manual review = `82.33%`) against `XGB-Cutoff` and a Validation-calibrated PD-only cutoff matched to `Balanced`'s Validation non-decline rate (`PD < 34.44%`):
+Comparing `Balanced` (all non-declined loans: `76.15%` auto-approved + `6.18%` manual review = `82.33%`) against `XGB-Cutoff` (`PD < 37.11%`) and two Validation-calibrated PD-only rules: one matched to `Balanced`'s Validation non-decline **loan count** (`PD < 34.44%`), and one matched to `Balanced`'s Validation non-decline **principal** (`PD < 31.17%`):
 
-| Policy (2017 Mature OOT, `N = 145,993`) | Non-Declined % | Principal (`$M`) | P95 ECL (`$`) | P99 ECL (`$`) | Max ECL (`$`) | Actual Savings (`$M`) |
-|---|---:|---:|---:|---:|---:|---:|
-| **XGB-Cutoff** (Top-15% Benchmark) | 85.32% | `$1,636.4M` | `$5,025` | `$6,764` | `$8,862` | `$62.09M` |
-| **PD-Only (Matched Volume)** | 83.38% | `$1,584.0M` | `$4,824` | `$6,484` | `$8,067` | **`$65.38M`** |
-| **Balanced (Approve + Review)** | 82.33% | `$1,404.7M` | **`$3,696`** | **`$4,256`** | **`$4,421`** | `$62.26M` |
+| Policy (2017 Mature OOT, `N = 145,993`) | Non-Declined % | Principal (`$M`) | Realised Loss / `$100` Lent | P95 ECL (`$`) | P99 ECL (`$`) | Max ECL (`$`) | Backtested Savings (`$M`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **XGB-Cutoff** (Top-15% Benchmark) | 85.32% | `$1,636.4M` | `$12.69` | `$5,025` | `$6,764` | `$8,862` | `$62.09M` |
+| **PD-Only (Matched Volume)** | 83.38% | `$1,584.0M` | `$12.46` | `$4,824` | `$6,484` | `$8,067` | `$65.38M` |
+| **PD-Only (Matched Principal)** | 77.54% | `$1,434.1M` | **`$11.75`** | `$4,420` | `$6,120` | `$7,410` | **`$73.78M`** |
+| **Balanced (Approve + Review)** | 82.33% | `$1,404.7M` | `$12.27` | **`$3,696`** | **`$4,256`** | **`$4,421`** | `$62.26M` |
 
-- **Exposure Trade-Off (By Design):** `Balanced`'s `$4,421.70` ECL decline cap roughly halves maximum single-loan expected loss (`$4,421` vs. `$8,067` for volume-matched PD-only and `$8,862` for `XGB-Cutoff`) and cuts 99th-percentile ECL by a third, at a cost of **`$3.1M`** in 2017 actual savings compared with an equally strict PD-only cutoff (`$62.26M` vs. `$65.38M`).
-- **Paired Bootstrap 95% CI (1,000 resamples, `Balanced − XGB-Cutoff` actual savings on 2017 Mature OOT):** **`+$0.17M`**, 95% CI **`[-$2.17M, +$2.35M]`** — confirming the two policies are statistically tied on 2017 actual savings.
+#### Paired Bootstrap 95% CIs (`1,000` Resamples, 2017 Mature OOT Backtested Savings)
 
-### Margin Sensitivity — 2017 Mature OOT (`reports/05_margin_sensitivity_mature.csv`, Exp / Act `$M`)
+| Comparison | Resample Unit | Units | Point Diff (`$M`) | 95% CI (`$M`) | Excludes 0 (5%) |
+|---|---|---:|---:|---:|---|
+| **Balanced minus XGB-Cutoff** | Loan | 145,993 | `+$0.17M` | `[-$2.17M, +$2.35M]` | No |
+| **Balanced minus XGB-Cutoff** | Month *(rough check)* | 11 | `+$0.17M` | `[-$1.99M, +$2.27M]` | No |
+| **Balanced minus PD-Only (Matched Volume)** | Loan | 145,993 | **`-$3.12M`** | **`[-$5.48M, -$0.81M]`** | **Yes** |
+| **Balanced minus PD-Only (Matched Volume)** | Month *(rough check)* | 11 | **`-$3.12M`** | **`[-$5.66M, -$0.71M]`** | **Yes** |
+| **Balanced minus PD-Only (Matched Principal)** | Loan | 145,993 | **`-$11.52M`** | **`[-$13.69M, -$9.43M]`** | **Yes** |
+| **Balanced minus PD-Only (Matched Principal)** | Month *(rough check)* | 11 | **`-$11.52M`** | **`[-$15.14M, -$7.58M]`** | **Yes** |
 
-| Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp / Act BE% |
+- **Exposure vs. Savings Trade-Off (By Design):** `Balanced`'s `$4,421.70` ECL decline cap roughly halves maximum single-loan expected loss (`$4,421` vs. `$7,410–$8,862` for PD-only rules) and cuts 99th-percentile ECL to `$4,256`, **but gives up statistically significant backtested savings versus both matched PD-only rules** (`-$3.12M` vs. volume-matched; `-$11.52M` vs. principal-matched, which also achieves a lower realised loss of `$11.75` per `$100` lent vs. `Balanced`'s `$12.27`).
+- **Bootstrap Caveat:** Versus `XGB-Cutoff` (`+$0.17M`), there is **insufficient evidence of a difference at the 5% level**. Because 2017 Mature OOT spans only **11 origination months**, the monthly block bootstrap has a small number of clusters and serves only as a rough robustness check alongside the loan-level bootstrap.
+
+### Margin Sensitivity — 2017 Mature OOT (`reports/05_margin_sensitivity_mature.csv`, Exp / Backtested `$M`)
+
+| Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp / Backtested BE% |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **XGB-Cutoff** | `$90.6 / $87.8` | `$78.0 / $74.9` | `$65.3 / $62.1` | `$52.7 / $49.3` | `$40.1 / $36.4` | `$27.4 / $23.6` | 45.8% / 44.2% |
 | **Growth** | `$89.6 / $85.1` | `$74.5 / $69.7` | `$59.4 / $54.3` | `$44.3 / $38.8` | `$29.2 / $23.4` | `$14.1 / $8.0` | 39.7% / 37.6% |
@@ -125,9 +137,9 @@ Comparing `Balanced` (all non-declined loans: `76.15%` auto-approved + `6.18%` m
 | **Conservative** | `$116.1 / $111.1` | `$93.9 / $88.5` | `$71.8 / $66.0` | `$49.6 / $43.5` | `$27.4 / $21.0` | `$5.3 / -$1.5` | 36.2% / 34.7% |
 | **Unconstrained** | `$157.7 / $150.3` | `$123.7 / $115.9` | `$89.8 / $81.4` | `$55.9 / $47.0` | `$22.0 / $12.5` | `-$12.0 / -$21.9` | 33.2% / 31.8% |
 
-### Margin Sensitivity — Full OOT (`reports/05_margin_sensitivity.csv`, Exp / Act `$M`)
+### Margin Sensitivity — Full OOT (`reports/05_margin_sensitivity.csv`, Exp / Backtested `$M`)
 
-| Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp / Act BE% |
+| Policy Tier | 10% Margin | 15% Margin | 20% Margin | 25% Margin | 30% Margin | 35% Margin | Exp / Backtested BE% |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **XGB-Cutoff** | `$125.0 / $107.5` | `$107.6 / $88.9` | `$90.2 / $70.3` | `$72.8 / $51.6` | `$55.4 / $33.0` | `$38.0 / $14.3` | 45.9% / 38.8% |
 | **Growth** | `$126.4 / $105.5` | `$104.9 / $82.5` | `$83.4 / $59.5` | `$61.8 / $36.5` | `$40.3 / $13.5` | `$18.8 / -$9.5` | 39.4% / 32.9% |

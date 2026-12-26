@@ -171,7 +171,7 @@ def plot_savings_by_margin(sens_df: pd.DataFrame, reports_dir: Path) -> None:
             marker="o",
             linewidth=2.6,
             markersize=7,
-            label=f"{code} — Actual Backtested (BE: {be_act:.1f}%)",
+            label=f"{code} — Backtested Savings (BE: {be_act:.1f}%)",
         )
         ax.plot(
             margins_pct,
@@ -188,11 +188,11 @@ def plot_savings_by_margin(sens_df: pd.DataFrame, reports_dir: Path) -> None:
     ax.axhline(0.0, color="#222222", linestyle="--", linewidth=1.2, label="Break-Even ($0)")
     ax.axvline(20.0, color="#7F8C8D", linestyle=":", linewidth=1.4, label="Assumed Baseline Margin (20%)")
 
-    # Annotate 20% actual savings clearly without overlap
+    # Annotate 20% backtested savings clearly without overlap
     bal_20_act = float(sens.loc["Balanced", "act_sav_20pct_M"])
     xgb_20_act = float(sens.loc["XGB-Cutoff", "act_sav_20pct_M"])
     ax.annotate(
-        f"Balanced Actual: ${bal_20_act:.0f}M",
+        f"Balanced Backtested: ${bal_20_act:.0f}M",
         xy=(20, bal_20_act),
         xytext=(21.3, bal_20_act + 10),
         fontsize=9.5,
@@ -201,9 +201,9 @@ def plot_savings_by_margin(sens_df: pd.DataFrame, reports_dir: Path) -> None:
         arrowprops=dict(arrowstyle="->", color="#1E8449", lw=1.0),
     )
     ax.annotate(
-        f"XGB-Cutoff Actual: ${xgb_20_act:.0f}M",
+        f"XGB-Cutoff Backtested: ${xgb_20_act:.0f}M",
         xy=(20, xgb_20_act),
-        xytext=(12.2, xgb_20_act - 18),
+        xytext=(11.6, xgb_20_act - 18),
         fontsize=9.5,
         fontweight="bold",
         color="#BA6112",

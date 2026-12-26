@@ -26,13 +26,13 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 ### Policies at Assumed 20% Lifetime Margin & 60% LGD (2017 Mature OOT)
 
-| Policy | Approval % | Approved Bad Rate | Expected Savings | Actual Savings |
+| Policy | Approval % | Approved Bad Rate | Expected Savings | Backtested Savings |
 |---|---:|---:|---:|---:|
 | **Approve-All** (Baseline) | 100.0% | 23.2% | `$0M` | `$0M` |
 | **XGB-Cutoff** (Top-15% Benchmark) | 85.3% | 19.9% | `$65M` | `$62M` |
 | **Balanced ★** (2D PD + ECL Tier) | **76.2%** | **18.9%** | **`$68M`** | **`$62M`** |
 
-> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy. By design of its ECL cap, `Balanced` lowers maximum single-loan expected loss (`$4,421` vs. `$8,067` for an equally strict PD-only cutoff and `$8,862` for `XGB-Cutoff`) at a cost of `~$3M` in 2017 actual savings versus the volume-matched PD-only cutoff; its `$0.2M` difference vs. `XGB-Cutoff` (`95%` paired bootstrap CI `[-$2.2M, +$2.4M]`) is a tie (see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
+> `Balanced` was chosen on Validation among the three operational tiers (with a `>= 70%` approval floor) to **limit large single-borrower exposures**, not as the most profitable policy. By design of its ECL cap, `Balanced` roughly halves maximum single-loan expected loss (`$4,421` vs. `$7,410–$8,862` for PD-only rules), but gives up statistically significant backtested savings versus both matched PD-only rules (`-$3.1M` vs. volume-matched, `-$11.5M` vs. principal-matched); versus `XGB-Cutoff` (`+$0.2M`, 95% loan CI `[-$2.2M, +$2.4M]`), there is insufficient evidence of a difference at the 5% level (see [docs/METHODOLOGY.md](docs/METHODOLOGY.md)).
 
 ---
 
@@ -48,7 +48,7 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 
 ### 3. Policy Savings by Assumed Margin — 2017 Mature OOT (`2017-02` to `2017-12`, `N = 145,993`)
 ![Savings by Margin](reports/05_savings_by_margin.png)
-*Assumes LGD = 60% and lifetime margin 10%–35%. At 20% margin on 2017 Mature OOT, `Balanced` (`$62.3M`) and `XGB-Cutoff` (`$62.1M`) are nearly tied on actual savings, and `Balanced` breaks even at 34.5% actual margin.*
+*Assumes LGD = 60% and lifetime margin 10%–35%. At 20% margin on 2017 Mature OOT, `Balanced` (`$62.3M`) and `XGB-Cutoff` (`$62.1M`) show insufficient evidence of a difference in backtested savings at the 5% level, and `Balanced` breaks even at 34.5% backtested margin.*
 
 ### 4. Global TreeSHAP Feature Importance — Stratified Sample of `5,000` Full OOT Loans (`2,500` defaults, `2,500` repaid)
 ![SHAP Importance](reports/07_shap_bar.png)
@@ -68,7 +68,7 @@ Because this dataset includes only finished loans, 2018 originations are heavily
 retail-credit-risk-engine/
 ├── config.yaml              # Single source of truth for features, policy tiers & assumptions
 ├── src/                     # Shared pipeline, WOE binning, scorecard, ECL policy & SHAP modules
-├── scripts/                 # 7 reproducible stage scripts, ablation.py & make_readme_charts.py
+├── scripts/                 # 7 core stage scripts (01–07), ablation.py, exposure_analysis.py & make_readme_charts.py
 ├── notebooks/               # 7 executed Jupyter notebooks (01–07) with saved outputs
 ├── api/ & app/              # FastAPI /score microservice & 6-tab Streamlit dashboard
 ├── models/ & reports/       # Frozen artifacts, CSV audit tables & charts
@@ -97,11 +97,10 @@ retail-credit-risk-engine/
    uvicorn api.main:app --reload          # Real-time /score API (http://localhost:8000/docs)
    streamlit run app/app.py               # 6-tab dashboard (http://localhost:8501)
    ```
-4. **Optional — re-download raw data (167 MB) and re-run the full pipeline (~65s):**
+4. **Optional — re-download raw data (167 MB) and re-run 7 core stages + 2 reporting/chart scripts (~70s):**
    ```bash
    python scripts/download_data.py
-   python run_pipeline.py
-   python scripts/make_readme_charts.py   # Regenerate standalone README charts without retraining
+   python run_pipeline.py                 # Runs 7 core stages (01–07) + exposure_analysis.py + make_readme_charts.py
    ```
 
 > *Reproducibility note:* Pre-trained artifacts in `models/` and `reports/` reproduce all API, dashboard, and test outputs directly. Retraining XGBoost on another computer or CPU architecture can change metrics and borderline probabilities slightly.

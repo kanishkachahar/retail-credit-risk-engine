@@ -1,0 +1,7 @@
+comparison,resample_unit,n_units,n_resamples,point_diff_M,ci_low_M,ci_high_M,excludes_zero_5pct
+Balanced minus XGB-Cutoff,loan,145993,1000,0.17,-2.17,2.35,False
+Balanced minus XGB-Cutoff,month,11,1000,0.17,-1.99,2.27,False
+Balanced minus PD-Only (Matched Volume),loan,145993,1000,-3.12,-5.48,-0.81,True
+Balanced minus PD-Only (Matched Volume),month,11,1000,-3.12,-5.66,-0.71,True
+Balanced minus PD-Only (Matched Principal),loan,145993,1000,-11.52,-13.69,-9.43,True
+Balanced minus PD-Only (Matched Principal),month,11,1000,-11.52,-15.14,-7.58,True

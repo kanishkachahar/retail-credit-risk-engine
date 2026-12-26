@@ -307,9 +307,9 @@ def main() -> None:
     x = np.arange(len(policy_df))
     w = 0.36
 
-    # (a) Expected vs Actual Savings ($M) at baseline margin
+    # (a) Expected vs Backtested Savings ($M) at baseline margin
     axes[0].bar(x - w / 2, policy_df["expected_savings"] / 1e6, width=w, color="#2E86AB", label="Expected Savings ($M)")
-    axes[0].bar(x + w / 2, policy_df["actual_savings"] / 1e6, width=w, color="#27AE60", label="Backtested Actual Savings ($M)")
+    axes[0].bar(x + w / 2, policy_df["actual_savings"] / 1e6, width=w, color="#27AE60", label="Backtested Savings ($M)")
     axes[0].axhline(0, color="black", linewidth=0.8)
     axes[0].set_xticks(x)
     axes[0].set_xticklabels(policy_df["policy_code"], rotation=25, ha="right", fontweight="bold", fontsize=8.5)

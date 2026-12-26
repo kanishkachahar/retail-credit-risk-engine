@@ -180,7 +180,7 @@ with tabs[0]:
         k2.metric("LR Scorecard (2017 OOT KS)", f"{oot_lr['ks']:.3f}", f"AUC {oot_lr['roc_auc']:.3f} | ECE {oot_lr['ece']:.4f}")
         k3.metric("XGBoost (2017 OOT KS)", f"{oot_xgb['ks']:.3f}", f"AUC {oot_xgb['roc_auc']:.3f} | ECE {oot_xgb['ece']:.4f}")
         k4.metric(
-            f"{REC_POLICY} 2017 Actual Savings",
+            f"{REC_POLICY} 2017 Backtested Savings",
             f"${rec_row['actual_savings']/1e6:,.0f}M",
             f"Exp ${rec_row['expected_savings']/1e6:,.0f}M | Apr {rec_row['approve_pct']:.1f}%",
         )
@@ -450,8 +450,8 @@ with tabs[3]:
         mat_winner = REC_POLICY if rec_mat >= xgb_mat else "XGB-Cutoff"
         full_winner = REC_POLICY if rec_full >= xgb_full else "XGB-Cutoff"
         period_note = (
-            f" On actual backtested savings at {base_m}% margin, **`{mat_winner}` leads on 2017 Mature OOT** "
-            f"(`{REC_POLICY}` ${rec_mat:.1f}M vs `XGB-Cutoff` ${xgb_mat:.1f}M), while **`{full_winner}` leads on Full OOT** "
+            f" On backtested savings at {base_m}% margin, `{REC_POLICY}` (${rec_mat:.1f}M) and `XGB-Cutoff` (${xgb_mat:.1f}M) "
+            f"have insufficient evidence of a difference at the 5% level on 2017 Mature OOT, while **`{full_winner}` leads on Full OOT** "
             f"(`{REC_POLICY}` ${rec_full:.1f}M vs `XGB-Cutoff` ${xgb_full:.1f}M)."
         )
     st.info(
